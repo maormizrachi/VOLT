@@ -1,0 +1,8 @@
+# The same loops, reductions and scans give identical results serially, on 1-8 threads and on the device (when
+# VOLT has Kokkos); host reductions do not depend on the number of threads
+TAGS="serial"
+CATEGORY="code_correctness"
+CHECK_FUNCTION="check_volt_case"
+TIMEOUT=600
+SLURM_PARTITION=socket
+SBATCH_ARGS="--cpus-per-task=8"

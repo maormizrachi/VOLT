@@ -1,0 +1,86 @@
+/*! \file Atomic.hpp
+  \brief Atomic updates of one value, for loops whose items write the same element (tallies, counters). They work
+  on every backend: Kokkos' atomics with Kokkos, the compiler's atomic builtins otherwise.
+*/
+#ifndef VOLT_ATOMIC_HPP
+#define VOLT_ATOMIC_HPP
+
+#include <type_traits>
+#include "VOLT/Macros.hpp"
+#ifdef VOLT_WITH_KOKKOS
+#include <Kokkos_Core.hpp>
+#endif
+
+namespace VOLT
+{
+//! \brief *target += value, atomically
+template<typename T>
+VOLT_INLINE_FUNCTION void AtomicAdd(T *target, T value)
+{
+#ifdef VOLT_WITH_KOKKOS
+    Kokkos::atomic_add(target, value);
+#else
+    if constexpr(std::is_integral_v<T>)
+    {
+        __atomic_fetch_add(target, value, __ATOMIC_RELAXED);
+    }
+    else
+    {
+        T expected, desired;
+        __atomic_load(target, &expected, __ATOMIC_RELAXED);
+        do
+        {
+            desired = expected + value;
+        } while(not __atomic_compare_exchange(target, &expected, &desired, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    }
+#endif
+}
+
+//! \brief *target += value, atomically; returns the old value
+template<typename T>
+VOLT_INLINE_FUNCTION T AtomicFetchAdd(T *target, T value)
+{
+#ifdef VOLT_WITH_KOKKOS
+    return Kokkos::atomic_fetch_add(target, value);
+#else
+    static_assert(std::is_integral_v<T>, "VOLT::AtomicFetchAdd: integral types only without Kokkos");
+    return __atomic_fetch_add(target, value, __ATOMIC_RELAXED);
+#endif
+}
+
+//! \brief *target = min(*target, value), atomically; returns the old value
+template<typename T>
+VOLT_INLINE_FUNCTION T AtomicFetchMin(T *target, T value)
+{
+#ifdef VOLT_WITH_KOKKOS
+    return Kokkos::atomic_fetch_min(target, value);
+#else
+    T expected;
+    __atomic_load(target, &expected, __ATOMIC_RELAXED);
+    while(value < expected and
+          not __atomic_compare_exchange(target, &expected, &value, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+    {
+    }
+    return expected;
+#endif
+}
+
+//! \brief *target = max(*target, value), atomically; returns the old value
+template<typename T>
+VOLT_INLINE_FUNCTION T AtomicFetchMax(T *target, T value)
+{
+#ifdef VOLT_WITH_KOKKOS
+    return Kokkos::atomic_fetch_max(target, value);
+#else
+    T expected;
+    __atomic_load(target, &expected, __ATOMIC_RELAXED);
+    while(expected < value and
+          not __atomic_compare_exchange(target, &expected, &value, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+    {
+    }
+    return expected;
+#endif
+}
+} // namespace VOLT
+
+#endif // VOLT_ATOMIC_HPP

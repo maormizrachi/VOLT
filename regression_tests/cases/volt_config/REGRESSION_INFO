@@ -1,0 +1,7 @@
+# Features read from VOLT_CONFIG, from Configure and from SetExecution; the default feature; invalid files
+TAGS="serial"
+CATEGORY="code_correctness"
+CHECK_FUNCTION="check_volt_case"
+TIMEOUT=300
+SLURM_PARTITION=socket
+SBATCH_ARGS="--cpus-per-task=8"

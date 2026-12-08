@@ -1,0 +1,74 @@
+// Configuration: VOLT_CONFIG is read on first use; Configure and SetExecution replace it; unknown features use the
+// default feature; malformed files throw.
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
+#include "VOLT/VOLT.hpp"
+#include "volt_test.hpp"
+
+int main()
+{
+    Report report;
+    {
+        std::ofstream file("volt_config_test.conf");
+        file << "# feature backend threads gpus\n"
+                "default      serial 1 0\n"
+                "rich.hydro   openmp 3 0   # a comment\n"
+                "\n"
+                "storm.transport gpu 0 1\n";
+    }
+    setenv("VOLT_CONFIG", "volt_config_test.conf", 1);
+
+    const VOLT::Execution hydro = VOLT::GetExecution("rich.hydro");
+    report.Check("file_feature", hydro.backend == VOLT::Backend::OpenMP and hydro.threads == 3);
+    report.Check("file_default", VOLT::GetExecution().backend == VOLT::Backend::Serial);
+    report.Check("unknown_feature_uses_default", VOLT::GetExecution("madvoro.geometry").backend == VOLT::Backend::Serial);
+    const VOLT::Execution transport = VOLT::GetExecution("storm.transport");
+    report.Check("file_gpu", transport.backend == VOLT::Backend::Device and transport.gpus == 1);
+
+    VOLT::SetExecution("rich.hydro", VOLT::Backend::Serial);
+    report.Check("set_execution", VOLT::GetExecution("rich.hydro").backend == VOLT::Backend::Serial);
+
+    VOLT::ConfigureFromString("default openmp 2 0\n");
+    report.Check("configure_replaces_default", VOLT::GetExecution("anything").backend == VOLT::Backend::OpenMP);
+
+    bool badBackend = false;
+    try
+    {
+        VOLT::ConfigureFromString("x warp 1 0\n");
+    }
+    catch(const std::invalid_argument &)
+    {
+        badBackend = true;
+    }
+    report.Check("bad_backend_throws", badBackend);
+
+    bool badLine = false;
+    try
+    {
+        VOLT::ConfigureFromString("x openmp 1\n");
+    }
+    catch(const std::runtime_error &)
+    {
+        badLine = true;
+    }
+    report.Check("bad_line_throws", badLine);
+
+    bool missing = false;
+    try
+    {
+        VOLT::Configure("no_such_file.conf");
+    }
+    catch(const std::runtime_error &)
+    {
+        missing = true;
+    }
+    report.Check("missing_file_throws", missing);
+
+    // Loops run whatever the feature's backend (a device without Kokkos runs on the host's threads)
+    VOLT::SetExecution("storm.transport", VOLT::Backend::Device);
+    VOLT::vector<double> values(1000, 1.0);
+    VOLT_FOR("storm.transport", values.size(), i) { values[i] += 1.0; };
+    report.Check("device_feature_runs", values[999] == 2.0);
+    return report.Finish();
+}

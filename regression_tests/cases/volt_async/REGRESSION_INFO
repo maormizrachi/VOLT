@@ -1,0 +1,7 @@
+# ForAsync: results after Wait, failures reported by Wait, host backends complete at once
+TAGS="serial"
+CATEGORY="code_correctness"
+CHECK_FUNCTION="check_volt_case"
+TIMEOUT=300
+SLURM_PARTITION=socket
+SBATCH_ARGS="--cpus-per-task=8"

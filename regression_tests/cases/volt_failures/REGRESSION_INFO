@@ -1,0 +1,8 @@
+# VOLT_REQUIRE reports the lowest failing item on every backend; a serial loop stops at it; HostFor rethrows the
+# exception of its lowest failing item
+TAGS="serial"
+CATEGORY="code_correctness"
+CHECK_FUNCTION="check_volt_case"
+TIMEOUT=300
+SLURM_PARTITION=socket
+SBATCH_ARGS="--cpus-per-task=8"

@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "description": "VOLT regression tests",
+  "project_root": "..",
+  "artifact_root": "regression_results",
+  "test_categories": ["code_correctness"],
+  "discovery": {
+    "metadata": "REGRESSION_INFO",
+    "test_roots": [
+      {"path": "regression_tests/cases", "namespace": "volt"}
+    ]
+  },
+  "build": {
+    "mode": "grouped",
+    "build_dir": "build/regression",
+    "configure_command": ["cmake", "-S", "{project_root}", "-B", "{build_dir}"],
+    "configure_args": ["-DVOLT_BUILD_REGRESSION_TESTS=ON", "-DVOLT_BUILD_EXAMPLES=ON"],
+    "build_command": ["cmake", "--build", "{build_dir}", "-j", "{nproc}"],
+    "binary": "{build_dir}/regression_tests/{build_target}"
+  },
+  "run": {
+    "mode": "slurm",
+    "force_slurm": true,
+    "default_command": "{binary}",
+    "binary_environment": "VOLT_BIN",
+    "timeout": 900,
+    "tasks": 1
+  },
+  "checks": {
+    "library": "regression_tests/lib/regression_checks.sh"
+  },
+  "defaults": {
+    "mode": "serial"
+  },
+  "options": [
+    {
+      "flags": ["--with-kokkos"],
+      "dest": "with_kokkos",
+      "type": "bool",
+      "default": false,
+      "help": "Build with Kokkos (the device backend); set --kokkos-root unless Kokkos is on CMAKE_PREFIX_PATH",
+      "cmake": {"VOLT_WITH_KOKKOS": "ON"}
+    },
+    {
+      "flags": ["--kokkos-root"],
+      "dest": "kokkos_root",
+      "type": "string",
+      "default": "",
+      "help": "Kokkos installation prefix (with --with-kokkos)",
+      "cmake": {"Kokkos_ROOT": "{value}"}
+    },
+    {
+      "flags": ["--build-type"],
+      "dest": "build_type",
+      "type": "enum",
+      "choices": ["Release", "Debug", "RelWithDebInfo"],
+      "default": "Release",
+      "help": "CMake build type",
+      "cmake": {"CMAKE_BUILD_TYPE": "{value}"}
+    }
+  ]
+}
