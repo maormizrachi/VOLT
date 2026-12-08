@@ -6,30 +6,30 @@
 
 enum Failure : unsigned
 {
-    NegativeDensity = 1
+    NegativeValue = 1
 };
 
 int main()
 {
     const std::size_t n = 10000;
-    VOLT::vector<double> density(n, 1.0);
-    density[4321] = -1.0;
-    density[7777] = -2.0;
+    VOLT::vector<double> value(n, 1.0);
+    value[4321] = -1.0;
+    value[7777] = -2.0;
 
     int ok = 0;
     try
     {
         VOLT_FOR(n, i)
         {
-            VOLT_REQUIRE(density[i] > 0, NegativeDensity);
-            density[i] = VOLT::Sqrt(density[i]);
+            VOLT_REQUIRE(value[i] > 0, NegativeValue);
+            value[i] = VOLT::Sqrt(value[i]);
         };
     }
     catch(const VOLT::LoopError &error)
     {
         // A detailed report belongs on the host, where the data is at hand
-        std::printf("%s (density %g)\n", error.what(), density[error.index()]);
-        ok += error.index() == 4321 and error.code() == NegativeDensity;
+        std::printf("%s (value %g)\n", error.what(), value[error.index()]);
+        ok += error.index() == 4321 and error.code() == NegativeValue;
     }
 
     try

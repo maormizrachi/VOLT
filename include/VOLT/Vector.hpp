@@ -8,7 +8,7 @@
   - host() is the std::vector itself (current), for code that takes a std::vector: getting it costs one check,
     so a hot host loop should take host() once instead of indexing the VOLT::vector.
   - vector<const T> is a read-only view of a vector<T> (it converts implicitly). Loops never copy back the data
-    they only read through a view.
+    they only read through a view. view() gives a writable view.
   - A view and a loop handle borrow the data of the vector they came from, which must outlive them.
 */
 #ifndef VOLT_VECTOR_HPP
@@ -256,13 +256,29 @@ public:
         return span<const T>(this->data() + offset, count);
     }
 
+    /*! \brief A writable view of this vector: it borrows the data (as vector<const T> does) and copies of it are
+      views too, so it can be stored in structs that are passed around and captured by loops. */
+    template<typename U = T, IfWritable<U> = 0>
+    vector view()
+    {
+        vector result;
+        if(this->state_ == State::Owner)
+            result.storage_ = &this->Own();
+        else
+            result.storage_ = this->storage_;
+        result.data_ = this->data_;
+        result.size_ = this->size_;
+        result.state_ = this->state_ == State::Handle ? State::Handle : State::View;
+        return result;
+    }
+
     // --- Host interface of an owning vector (std::vector's)
 
     //! \brief The std::vector itself, current (one check; it fetches the data first if a loop wrote it elsewhere)
     template<typename U = T, IfWritable<U> = 0>
     std::vector<value_type> &host()
     {
-        return this->Own().HostWrite();
+        return this->Shared().HostWrite();
     }
 
     const std::vector<value_type> &host() const
@@ -400,6 +416,16 @@ private:
     {
         if(this->state_ != State::Owner)
             throw std::logic_error("VOLT::vector: a view or a loop handle cannot change its size or ownership");
+    }
+
+    // The data of an owner (created when empty) or of a view (views of an empty vector have none)
+    StorageType &Shared()
+    {
+        if(this->state_ == State::Owner)
+            return this->Own();
+        if(this->storage_ == nullptr)
+            throw std::logic_error("VOLT::vector: a view of an empty vector has no std::vector");
+        return *this->storage_;
     }
 
     StorageType &Own()

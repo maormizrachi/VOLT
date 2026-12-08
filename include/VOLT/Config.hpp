@@ -1,14 +1,15 @@
 /*! \file Config.hpp
-  \brief Where each feature's loops run. A feature is a plain string ("rich.hydro"); the empty string is the
+  \brief Where each feature's loops run. A feature is a plain string ("solver.fluxes"); the empty string is the
   default feature. The choice comes, in this order, from SetExecution/Configure calls, from the file named by the
-  VOLT_CONFIG environment variable, or from the built-in default (OpenMP when VOLT has it, Serial otherwise).
+  VOLT_CONFIG environment variable, or from the built-in default (OpenMP when VOLT has it, Serial otherwise; with
+  OMP_NUM_THREADS threads, one thread when it is not set).
 
   The file has one line per feature (`#` starts a comment; `default` names the default feature):
 
       # feature        backend  threads  gpus
       default          openmp   8        0
-      rich.hydro       openmp   8        0
-      storm.transport  gpu      0        1
+      solver.fluxes    openmp   8        0
+      solver.particles gpu      0        1
 
   threads is the number of host threads (0: OpenMP's own default); gpus is the number of GPUs per rank.
 */
@@ -92,11 +93,15 @@ inline Backend ParseBackend(std::string_view name)
 
 namespace detail
 {
-// The default when nothing names a feature: OpenMP when VOLT has it, Serial otherwise
+/* The default when nothing names a feature: OpenMP when VOLT has it, Serial otherwise. Without OMP_NUM_THREADS it
+   uses one thread: OpenMP would otherwise take every CPU a rank may use, and MPI ranks bound to a socket would
+   oversubscribe the node. */
 inline Execution BuiltinDefault()
 {
     Execution execution;
     execution.backend = HasOpenMP() ? Backend::OpenMP : Backend::Serial;
+    const char *threads = std::getenv("OMP_NUM_THREADS");
+    execution.threads = (threads != nullptr and *threads != '\0') ? 0 : 1;
     return execution;
 }
 

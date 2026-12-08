@@ -2,7 +2,7 @@
   \brief Reductions and prefix sums over [0, n), where their feature runs.
 
     const double total = VOLT::Reduce<VOLT::Sum<double>>(n, VOLT_LAMBDA(std::size_t i, double &sum) { sum += x[i]; });
-    const auto dt = VOLT::Reduce<VOLT::MinLoc<double>>("rich.hydro", n,
+    const auto dt = VOLT::Reduce<VOLT::MinLoc<double>>("solver.fluxes", n,
                                                        VOLT_LAMBDA(std::size_t i, VOLT::ValueLocation<double> &m)
                                                        { m.KeepMin(cellDt[i], i); });
 

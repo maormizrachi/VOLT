@@ -44,6 +44,7 @@ VOLT_INLINE_FUNCTION double Sin(double x) { return ::sin(x); }
 VOLT_INLINE_FUNCTION double Cos(double x) { return ::cos(x); }
 VOLT_INLINE_FUNCTION double Atan2(double y, double x) { return ::atan2(y, x); }
 VOLT_INLINE_FUNCTION double Fma(double x, double y, double z) { return ::fma(x, y, z); }
+VOLT_INLINE_FUNCTION double CopySign(double x, double sign) { return ::copysign(x, sign); }
 #ifdef VOLT_DEVICE_CODE
 VOLT_INLINE_FUNCTION bool IsFinite(double x) { return ::isfinite(x); }
 VOLT_INLINE_FUNCTION bool IsNan(double x) { return ::isnan(x); }

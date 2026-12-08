@@ -355,19 +355,22 @@ void For(std::size_t n, const Kernel &kernel, const char *file = __builtin_FILE(
 
 /*! \brief Runs body(i) for i in [0, n) serially or on the host's threads, as `feature` is configured (a feature
   configured for the device runs on the host's threads). body is a plain lambda; an exception it throws is
-  rethrown after the loop (the lowest item's). */
+  rethrown after the loop (the lowest item's). With parallel false (a body that is not thread safe), the loop is
+  serial whatever the feature. */
 template<typename Body>
-void HostFor(std::string_view feature, std::size_t n, const Body &body)
+void HostFor(std::string_view feature, std::size_t n, const Body &body, bool parallel = true)
 {
-    const Execution execution = detail::Effective(GetExecution(feature), true);
+    Execution execution = detail::Effective(GetExecution(feature), true);
+    if(not parallel)
+        execution.backend = Backend::Serial;
     detail::RunHost(execution, n, body, [] { return false; });
 }
 
 //! \brief VOLT::HostFor of the default feature
 template<typename Body>
-void HostFor(std::size_t n, const Body &body)
+void HostFor(std::size_t n, const Body &body, bool parallel = true)
 {
-    HostFor(std::string_view(), n, body);
+    HostFor(std::string_view(), n, body, parallel);
 }
 } // namespace VOLT
 

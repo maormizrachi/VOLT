@@ -1,7 +1,7 @@
 /*! \file Event.hpp
   \brief Loops that return before they finish, to overlap the device's work with the host's (MPI progress, say).
 
-    VOLT::Event done = VOLT::ForAsync("storm.transport", n, VOLT_LAMBDA(std::size_t i) { ... });
+    VOLT::Event done = VOLT::ForAsync("solver.particles", n, VOLT_LAMBDA(std::size_t i) { ... });
     while(not done.Ready())
         ProgressMessages();
     done.Wait(); // throws what the loop failed with

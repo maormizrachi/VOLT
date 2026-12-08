@@ -5,13 +5,13 @@
 int main()
 {
     const std::size_t n = 1 << 22;
-    VOLT::vector<double> photons(n, 1.0);
-    VOLT::Event done = VOLT::ForAsync(n, VOLT_LAMBDA(std::size_t i) { photons[i] = VOLT::Exp(-photons[i]); });
+    VOLT::vector<double> values(n, 1.0);
+    VOLT::Event done = VOLT::ForAsync(n, VOLT_LAMBDA(std::size_t i) { values[i] = VOLT::Exp(-values[i]); });
 
     std::size_t polls = 0;
     while(not done.Ready())
         ++polls; // MPI progress would go here
     done.Wait();
-    std::printf("photons[0] = %.6f after %zu polls\n", photons[0], polls);
-    return photons[0] > 0.3678 and photons[0] < 0.3679 ? 0 : 1;
+    std::printf("values[0] = %.6f after %zu polls\n", values[0], polls);
+    return values[0] > 0.3678 and values[0] < 0.3679 ? 0 : 1;
 }

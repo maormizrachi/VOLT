@@ -2,7 +2,7 @@
   \brief A named region for profilers (Kokkos Tools' regions with Kokkos; nothing otherwise):
 
     {
-        VOLT::Region region("storm/transport/wave");
+        VOLT::Region region("solver/particles/advance");
         ...
     }
 */

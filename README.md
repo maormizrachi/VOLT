@@ -21,7 +21,7 @@ const std::vector<double> &result = y.host(); // the std::vector itself, current
 The same loop as a function call:
 
 ```cpp
-VOLT::For("rich.hydro", n, VOLT_LAMBDA(std::size_t i) { y[i] += 3.0 * x[i]; });
+VOLT::For("solver.fluxes", n, VOLT_LAMBDA(std::size_t i) { y[i] += 3.0 * x[i]; });
 ```
 
 ## What a programmer writes
@@ -49,18 +49,19 @@ at compile time (compiling a GPU backend in CI needs only `nvcc` or `hipcc`, not
 
 ## Features: where each part runs
 
-A feature is a string, such as `"rich.hydro"`; `""` (no feature) is the default feature. Each feature runs on
+A feature is a string, such as `"solver.fluxes"`; `""` (no feature) is the default feature. Each feature runs on
 `serial`, `openmp` or `gpu`, chosen in this order by:
 
-1. `VOLT::SetExecution("rich.hydro", VOLT::Backend::OpenMP, 8)` or `VOLT::Configure("volt.conf")` in code;
+1. `VOLT::SetExecution("solver.fluxes", VOLT::Backend::OpenMP, 8)` or `VOLT::Configure("volt.conf")` in code;
 2. the file named by the `VOLT_CONFIG` environment variable (every MPI rank reads it);
-3. the built-in default: OpenMP when VOLT has it, serial otherwise.
+3. the built-in default: OpenMP when VOLT has it, serial otherwise, with `OMP_NUM_THREADS` threads (one thread when
+   it is not set, so MPI ranks never oversubscribe a node by accident).
 
 ```
 # feature        backend  threads  gpus
 default          openmp   8        0
-rich.hydro       openmp   8        0
-storm.transport  gpu      0        1
+solver.fluxes    openmp   8        0
+solver.particles gpu      0        1
 ```
 
 `threads` is the number of host threads (0: OpenMP's default); `gpus` is the number of GPUs per rank. With Kokkos,
