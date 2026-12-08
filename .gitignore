@@ -1,2 +1,4 @@
 build/
 regression_results/
+regression_tests/cases/*/volt_metrics.txt
+regression_tests/cases/*/*.conf
