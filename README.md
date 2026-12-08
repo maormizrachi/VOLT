@@ -42,6 +42,7 @@ VOLT::For("solver.fluxes", n, VOLT_LAMBDA(std::size_t i) { y[i] += 3.0 * x[i]; }
 | `VOLT::AtomicAdd`, `AtomicFetchAdd`, `AtomicFetchMin`, `AtomicFetchMax` | Atomic updates that work on every backend. |
 | `VOLT::Min`, `Max`, `Abs`, `Sqrt`, `Exp`, ... | Math for the host and the device. |
 | `VOLT::Region region("name");` | A named region for profilers. |
+| `VOLT::Threads([feature])` | The host threads a feature's loops run on (to split work into one part per thread). |
 
 Inside a loop that may run on a GPU (`VOLT::For`, `VOLT_FOR`): only `VOLT_FUNCTION` functions, no allocation,
 `std::vector`, virtual calls, I/O or `throw`; vectors of trivially copyable types. A GPU build rejects violations
@@ -80,6 +81,10 @@ and `async`. Build them with `-DVOLT_BUILD_EXAMPLES=ON`.
 add_subdirectory(VOLT)                      # or find_package(VOLT) after installing it
 target_link_libraries(myapp PRIVATE VOLT::volt)
 ```
+
+Every target that includes VOLT, directly or through another library's headers, must link `VOLT::volt`: files
+compiled with different settings would otherwise disagree on VOLT's backends (a file compiled without the OpenMP
+flags of an OpenMP VOLT does not compile).
 
 | CMake option | Default | |
 | --- | --- | --- |

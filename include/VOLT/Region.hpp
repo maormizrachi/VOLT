@@ -9,11 +9,15 @@
 #ifndef VOLT_REGION_HPP
 #define VOLT_REGION_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #ifdef VOLT_WITH_KOKKOS
 #include <Kokkos_Core.hpp>
 #endif
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 class Region
 {
@@ -45,6 +49,7 @@ private:
     bool active_ = false;
 #endif
 };
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_REGION_HPP

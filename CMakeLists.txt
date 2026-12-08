@@ -21,9 +21,12 @@ target_include_directories(volt INTERFACE
   $<INSTALL_INTERFACE:include>)
 target_compile_features(volt INTERFACE cxx_std_17)
 
+# Files that include VOLT must all be compiled alike (VOLT/detail/Abi.hpp checks the OpenMP flags), so every target
+# that includes VOLT, also through another library's headers, links VOLT::volt
 if(VOLT_WITH_OPENMP)
   find_package(OpenMP REQUIRED COMPONENTS CXX)
   target_link_libraries(volt INTERFACE OpenMP::OpenMP_CXX)
+  target_compile_definitions(volt INTERFACE VOLT_OPENMP=1)
 endif()
 
 # Kokkos: an enclosing project may have found it already (it then owns Kokkos' compiler settings)

@@ -6,6 +6,8 @@
 #ifndef VOLT_DETAIL_STORAGE_HPP
 #define VOLT_DETAIL_STORAGE_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -19,6 +21,8 @@
 #endif
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 namespace detail
 {
@@ -190,6 +194,7 @@ private:
     std::mutex lock_;
 };
 } // namespace detail
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_DETAIL_STORAGE_HPP

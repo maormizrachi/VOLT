@@ -16,7 +16,10 @@
 #ifndef VOLT_CONFIG_HPP
 #define VOLT_CONFIG_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -26,8 +29,11 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 //! \brief Where a loop runs
 enum class Backend
@@ -114,15 +120,32 @@ public:
         return configuration;
     }
 
+    /* How `feature` runs. Loops ask for every launch, from many threads at once, so each thread keeps the answers
+       it got (a thread uses few features), valid until the configuration changes. */
     Execution Get(std::string_view feature)
     {
-        std::lock_guard<std::mutex> guard(this->lock_);
-        this->LoadEnvironment();
-        auto found = this->features_.find(std::string(feature));
-        if(found != this->features_.end())
-            return found->second;
-        found = this->features_.find(std::string());
-        return found != this->features_.end() ? found->second : BuiltinDefault();
+        struct Cached
+        {
+            std::string feature;
+            unsigned generation;
+            Execution execution;
+        };
+        static thread_local std::vector<Cached> cache;
+        const unsigned generation = this->generation_.load(std::memory_order_acquire);
+        for(Cached &entry : cache)
+        {
+            if(entry.feature == feature)
+            {
+                if(entry.generation != generation)
+                {
+                    entry.execution = this->Lookup(feature);
+                    entry.generation = generation;
+                }
+                return entry.execution;
+            }
+        }
+        cache.push_back(Cached{std::string(feature), generation, this->Lookup(feature)});
+        return cache.back().execution;
     }
 
     void Set(std::string_view feature, const Execution &execution)
@@ -130,6 +153,7 @@ public:
         std::lock_guard<std::mutex> guard(this->lock_);
         this->LoadEnvironment();
         this->features_[std::string(feature)] = execution;
+        this->generation_.fetch_add(1, std::memory_order_release);
     }
 
     void Load(std::istream &in, const std::string &source)
@@ -137,6 +161,7 @@ public:
         std::lock_guard<std::mutex> guard(this->lock_);
         this->environmentLoaded_ = true; // an explicit configuration replaces VOLT_CONFIG
         this->Parse(in, source);
+        this->generation_.fetch_add(1, std::memory_order_release);
     }
 
     //! \brief The largest thread count any feature asks for (0 when none does)
@@ -151,6 +176,17 @@ public:
     }
 
 private:
+    Execution Lookup(std::string_view feature)
+    {
+        std::lock_guard<std::mutex> guard(this->lock_);
+        this->LoadEnvironment();
+        auto found = this->features_.find(std::string(feature));
+        if(found != this->features_.end())
+            return found->second;
+        found = this->features_.find(std::string());
+        return found != this->features_.end() ? found->second : BuiltinDefault();
+    }
+
     void LoadEnvironment()
     {
         if(this->environmentLoaded_)
@@ -186,6 +222,7 @@ private:
     }
 
     std::mutex lock_;
+    std::atomic<unsigned> generation_{0};
     bool environmentLoaded_ = false;
     std::unordered_map<std::string, Execution> features_;
 };
@@ -219,6 +256,7 @@ inline void ConfigureFromString(const std::string &text)
     std::istringstream in(text);
     detail::Configuration::Instance().Load(in, "<string>");
 }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_CONFIG_HPP

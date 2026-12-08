@@ -13,6 +13,8 @@
 #ifndef VOLT_REDUCE_HPP
 #define VOLT_REDUCE_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <string_view>
@@ -22,6 +24,8 @@
 #include "VOLT/Vector.hpp"
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 template<typename T>
 struct Sum
@@ -120,7 +124,7 @@ typename Reducer::value_type RunReduce(std::string_view feature, std::size_t n, 
                                        const char *file, int line)
 {
     using Value = typename Reducer::value_type;
-    const Execution execution = Effective(GetExecution(feature), false);
+    const Execution execution = Effective(feature, false);
     Value result = Reducer::Identity();
     if(n == 0)
         return result;
@@ -179,7 +183,7 @@ template<typename T>
 T ExclusiveScan(std::string_view feature, vector<T> &values, const char *file = __builtin_FILE(),
                 int line = __builtin_LINE())
 {
-    const Execution execution = detail::Effective(GetExecution(feature), false);
+    const Execution execution = detail::Effective(feature, false);
     const std::size_t n = values.size();
     if(n == 0)
         return T();
@@ -245,6 +249,7 @@ T ExclusiveScan(vector<T> &values, const char *file = __builtin_FILE(), int line
 {
     return ExclusiveScan(std::string_view(), values, file, line);
 }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_REDUCE_HPP

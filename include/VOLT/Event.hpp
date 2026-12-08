@@ -12,6 +12,8 @@
 #ifndef VOLT_EVENT_HPP
 #define VOLT_EVENT_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <exception>
 #include <memory>
 #include <stdexcept>
@@ -20,6 +22,8 @@
 #include "VOLT/Loop.hpp"
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 namespace detail
 {
@@ -206,7 +210,7 @@ Event ForAsync(std::string_view feature, std::size_t n, const Kernel &kernel, co
     static_assert(detail::IsCapturedKernel<Kernel>::value, "VOLT::ForAsync takes a VOLT_LAMBDA");
     Event event;
     detail::EventAccess::Site(event, file, line);
-    const Execution execution = detail::Effective(GetExecution(feature), false);
+    const Execution execution = detail::Effective(feature, false);
 #ifdef VOLT_WITH_KOKKOS
     if(execution.backend == Backend::Device and n > 0)
     {
@@ -240,6 +244,7 @@ Event ForAsync(std::size_t n, const Kernel &kernel, const char *file = __builtin
 {
     return ForAsync(std::string_view(), n, kernel, file, line);
 }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_EVENT_HPP

@@ -5,11 +5,15 @@
 #ifndef VOLT_MATH_HPP
 #define VOLT_MATH_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <cmath>
 #include <limits>
 #include "VOLT/Macros.hpp"
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 template<typename T>
 VOLT_INLINE_FUNCTION T Min(T a, T b)
@@ -62,6 +66,7 @@ template<typename T>
 VOLT_INLINE_FUNCTION constexpr T Smallest() { return std::numeric_limits<T>::min(); }
 template<typename T>
 VOLT_INLINE_FUNCTION constexpr T Infinity() { return std::numeric_limits<T>::infinity(); }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_MATH_HPP

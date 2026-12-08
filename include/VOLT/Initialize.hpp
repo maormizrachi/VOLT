@@ -12,12 +12,16 @@
 #ifndef VOLT_INITIALIZE_HPP
 #define VOLT_INITIALIZE_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include "VOLT/Config.hpp"
 #ifdef VOLT_WITH_KOKKOS
 #include <Kokkos_Core.hpp>
 #endif
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 namespace detail
 {
@@ -90,6 +94,7 @@ inline void Finalize()
     if(detail::KokkosOwner::Created())
         detail::KokkosOwner::Instance().Finalize();
 }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_INITIALIZE_HPP

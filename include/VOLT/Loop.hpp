@@ -13,6 +13,8 @@
 #ifndef VOLT_LOOP_HPP
 #define VOLT_LOOP_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -38,6 +40,8 @@
 #endif
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 //! \brief Thrown after a loop where VOLT_REQUIRE failed: the failure of the lowest item
 class LoopError : public std::runtime_error
@@ -120,14 +124,12 @@ inline bool InParallel()
 #endif
 }
 
-//! \brief The backend a loop actually runs on
-inline Execution Effective(Execution execution, bool hostOnly)
+//! \brief The backend a loop of `feature` actually runs on (a loop inside a parallel loop does not look it up)
+inline Execution Effective(std::string_view feature, bool hostOnly)
 {
     if(InParallel())
-    {
-        execution.backend = Backend::Serial;
-        return execution;
-    }
+        return Execution{Backend::Serial, 1, 0};
+    Execution execution = GetExecution(feature);
     if(execution.backend == Backend::Device and (hostOnly or not HasKokkos()))
         execution.backend = HasOpenMP() ? Backend::OpenMP : Backend::Serial;
     if(execution.backend == Backend::OpenMP and not HasOpenMP())
@@ -285,7 +287,7 @@ Lambda Resolve(const Lambda &lambda, Backend backend, const char *file, int line
 template<typename Lambda>
 void RunFor(std::string_view feature, std::size_t n, const CapturedKernel<Lambda> &kernel, const char *file, int line)
 {
-    const Execution execution = Effective(GetExecution(feature), false);
+    const Execution execution = Effective(feature, false);
     if(n == 0)
         return;
     Lambda lambda = Resolve(kernel.lambda, execution.backend, file, line);
@@ -304,8 +306,7 @@ void RunFor(std::string_view feature, std::size_t n, const CapturedKernel<Lambda
 #endif
     }
     FailureCell failure = noFailure;
-    RunHost(execution, n, [&](std::size_t i) { lambda(LoopContext{i, &failure}, i); },
-            [&] { return failure != noFailure; });
+    RunHost(execution, n, [&](std::size_t i) { lambda(LoopContext{i, &failure}, i); }, [&] { return failure != noFailure; });
     ThrowIfFailed(failure, file, line);
 }
 
@@ -315,8 +316,7 @@ class ForStatement
 public:
     ForStatement(std::string_view feature, std::size_t n, const char *file, int line) : feature_(feature), n_(n),
         file_(file), line_(line)
-    {
-    }
+    {}
 
     template<typename Lambda>
     void operator->*(Lambda &&lambda)
@@ -338,11 +338,9 @@ private:
 /*! \brief Runs the VOLT_LAMBDA `kernel` for i in [0, n) where `feature` runs (serially, on the host's threads or on
   the device). Throws VOLT::LoopError if VOLT_REQUIRE failed. */
 template<typename Kernel>
-void For(std::string_view feature, std::size_t n, const Kernel &kernel, const char *file = __builtin_FILE(),
-         int line = __builtin_LINE())
+void For(std::string_view feature, std::size_t n, const Kernel &kernel, const char *file = __builtin_FILE(), int line = __builtin_LINE())
 {
-    static_assert(detail::IsCapturedKernel<Kernel>::value,
-                  "VOLT::For takes a VOLT_LAMBDA (a plain lambda would copy the vectors it captures)");
+    static_assert(detail::IsCapturedKernel<Kernel>::value, "VOLT::For takes a VOLT_LAMBDA (a plain lambda would copy the vectors it captures)");
     detail::RunFor(feature, n, kernel, file, line);
 }
 
@@ -353,6 +351,14 @@ void For(std::size_t n, const Kernel &kernel, const char *file = __builtin_FILE(
     For(std::string_view(), n, kernel, file, line);
 }
 
+/*! \brief The number of host threads the loops of `feature` run on here (1 when serial or inside a parallel loop;
+  the device's features report their host fallback). For work split per thread, such as one part per thread. */
+inline int Threads(std::string_view feature = {})
+{
+    const Execution execution = detail::Effective(feature, true);
+    return execution.backend == Backend::OpenMP ? detail::ThreadCount(execution) : 1;
+}
+
 /*! \brief Runs body(i) for i in [0, n) serially or on the host's threads, as `feature` is configured (a feature
   configured for the device runs on the host's threads). body is a plain lambda; an exception it throws is
   rethrown after the loop (the lowest item's). With parallel false (a body that is not thread safe), the loop is
@@ -360,9 +366,11 @@ void For(std::size_t n, const Kernel &kernel, const char *file = __builtin_FILE(
 template<typename Body>
 void HostFor(std::string_view feature, std::size_t n, const Body &body, bool parallel = true)
 {
-    Execution execution = detail::Effective(GetExecution(feature), true);
+    Execution execution = detail::Effective(feature, true);
     if(not parallel)
+    {
         execution.backend = Backend::Serial;
+    }
     detail::RunHost(execution, n, body, [] { return false; });
 }
 
@@ -372,6 +380,7 @@ void HostFor(std::size_t n, const Body &body, bool parallel = true)
 {
     HostFor(std::string_view(), n, body, parallel);
 }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_LOOP_HPP

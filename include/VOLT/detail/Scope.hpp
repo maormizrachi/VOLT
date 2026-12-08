@@ -6,9 +6,13 @@
 #ifndef VOLT_DETAIL_SCOPE_HPP
 #define VOLT_DETAIL_SCOPE_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include "VOLT/detail/Storage.hpp"
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 namespace detail
 {
@@ -81,6 +85,7 @@ private:
     LoopSite previousSite_;
 };
 } // namespace detail
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_DETAIL_SCOPE_HPP

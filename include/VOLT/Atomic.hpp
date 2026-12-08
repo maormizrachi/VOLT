@@ -5,6 +5,8 @@
 #ifndef VOLT_ATOMIC_HPP
 #define VOLT_ATOMIC_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <type_traits>
 #include "VOLT/Macros.hpp"
 #ifdef VOLT_WITH_KOKKOS
@@ -12,6 +14,8 @@
 #endif
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 //! \brief *target += value, atomically
 template<typename T>
@@ -81,6 +85,7 @@ VOLT_INLINE_FUNCTION T AtomicFetchMax(T *target, T value)
     return expected;
 #endif
 }
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_ATOMIC_HPP

@@ -14,6 +14,8 @@
 #ifndef VOLT_VECTOR_HPP
 #define VOLT_VECTOR_HPP
 
+#include "VOLT/detail/Abi.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -27,6 +29,8 @@
 #include "VOLT/detail/Storage.hpp"
 
 namespace VOLT
+{
+inline namespace VOLT_ABI_NAMESPACE
 {
 //! \brief A pointer and a length, usable in loops on the host and the device
 template<typename T>
@@ -465,6 +469,7 @@ struct Access
     }
 };
 } // namespace detail
+} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_VECTOR_HPP
