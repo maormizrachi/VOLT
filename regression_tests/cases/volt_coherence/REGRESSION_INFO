@@ -1,0 +1,9 @@
+# Copies between the host and the device happen only when needed: Read uploads once, undefined elements (after
+# clear() or VOLT::uninitialized) never, a loop's output comes back once when the host reads it (also from many host
+# threads), back-to-back stages copy nothing (counted with detail::Copies)
+TAGS="serial"
+CATEGORY="code_correctness"
+CHECK_FUNCTION="check_volt_case"
+TIMEOUT=300
+SLURM_PARTITION=socket
+SBATCH_ARGS="--cpus-per-task=8"

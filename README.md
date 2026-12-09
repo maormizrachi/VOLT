@@ -1,9 +1,8 @@
 # VOLT — Versatile Offloading of Loops and Threads
 
-VOLT is a small, header-only C++17 library for loops that run **serially, on the host's threads (OpenMP) or on a
-GPU (through Kokkos)** from one source. Where each part of a program runs is chosen **per feature at run time**,
-and arrays follow the loops to where they run, so a program has no executors, no device copies and no
-`#ifdef`s of its own.
+VOLT is a small C++17 library for loops that run **serially, on the host's threads (OpenMP) or on a GPU (through
+Kokkos)** from one source. Where each part of a program runs is chosen **per feature at run time**, and vectors
+follow the loops to where they run, so a program has no executors, no device copies and no `#ifdef`s of its own.
 
 Kokkos is optional: without it, VOLT has its Serial and OpenMP backends, and a feature configured for the GPU runs
 on the host's threads.
@@ -13,50 +12,65 @@ on the host's threads.
 ```cpp
 #include "VOLT/VOLT.hpp"
 
-VOLT::vector<double> x(n, 1.0), y(n, 2.0);   // a std::vector on the host
-VOLT_FOR(n, i) { y[i] += 3.0 * x[i]; };       // runs where the default feature runs
-const std::vector<double> &result = y.host(); // the std::vector itself, current
-```
+VOLT::vector<double> x(n, 1.0), y(n, 2.0);  // used like std::vector on the host
+const double a = 3.0;
 
-The same loop as a function call:
+VOLT::Stage stage("solver.update");           // the feature's loops, in order
+auto xs = stage.Read(x);                      // VOLT::Span<const double>, where the stage runs
+auto ys = stage.Write(y);                     // VOLT::Span<double>
+stage.For(n, VOLT_LAMBDA(std::size_t i) { ys[i] = a * xs[i] + ys[i]; });
 
-```cpp
-VOLT::For("solver.fluxes", n, VOLT_LAMBDA(std::size_t i) { y[i] += 3.0 * x[i]; });
+double first = y[0];                          // on the host again (brought back if the loop ran on the GPU)
 ```
 
 ## What a programmer writes
 
-| | |
-| --- | --- |
-| `VOLT::vector<T>` | A `std::vector<T>` in host code (same interface; copying copies). Captured by a loop, it becomes a handle to the data where the loop runs. `host()` is the `std::vector` itself; `VOLT::vector<T>(std::move(v))` and `std::move(x).release()` exchange buffers with a `std::vector` without copying. |
-| `VOLT::vector<const T>` | A read-only view of a `vector<T>` (converts implicitly). Loops never copy back what they only read. |
-| `VOLT_FOR(n, i) { ... };`, `VOLT_FOR("feature", n, i) { ... };` | A loop over `i` in `[0, n)`. |
-| `VOLT::For([feature,] n, VOLT_LAMBDA(std::size_t i) { ... })` | The same loop as a call. `VOLT::For` accepts only `VOLT_LAMBDA`s (a plain lambda would copy the vectors it captures). |
-| `VOLT_CLASS_FOR`, `VOLT_CLASS_LAMBDA` | The same in a member function: they copy `*this` into the loop (a pointer to it is invalid on a GPU). |
-| `VOLT_FUNCTION`, `VOLT_INLINE_FUNCTION` | Functions called inside a loop. |
-| `VOLT_REQUIRE(condition, code)` | Inside a loop: records a failure; after the loop, `VOLT::LoopError` is thrown for the lowest failing item (`code()`, `index()`). |
-| `VOLT::HostFor([feature,] n, [&](std::size_t i) { ... })` | A host-only loop: a plain lambda with `std::vector`, references, virtual calls and exceptions. Runs serially or on the host's threads; never compiled for the GPU. An exception is rethrown after the loop (the lowest item's). |
-| `VOLT::Reduce<Reducer>([feature,] n, VOLT_LAMBDA(std::size_t i, value_type &partial) { ... })` | Reductions with `VOLT::Sum`, `Minimum`, `Maximum`, `MinLoc`, `MaxLoc` (`partial.KeepMin(value, i)`). |
-| `VOLT::ExclusiveScan([feature,] values)` | An exclusive prefix sum in place; returns the total (offsets, compaction). |
-| `VOLT::ForAsync(...)` | Returns a `VOLT::Event` at once on a GPU (`Ready()`, `Wait()`), to overlap device work with MPI progress. |
-| `VOLT::AtomicAdd`, `AtomicFetchAdd`, `AtomicFetchMin`, `AtomicFetchMax` | Atomic updates that work on every backend. |
-| `VOLT::Min`, `Max`, `Abs`, `Sqrt`, `Exp`, ... | Math for the host and the device. |
-| `VOLT::Region region("name");` | A named region for profilers. |
-| `VOLT::Threads([feature])` | The host threads a feature's loops run on (to split work into one part per thread). |
+Two rules are the whole model of a vector:
 
-Inside a loop that may run on a GPU (`VOLT::For`, `VOLT_FOR`): only `VOLT_FUNCTION` functions, no allocation,
-`std::vector`, virtual calls, I/O or `throw`; vectors of trivially copyable types. A GPU build rejects violations
-at compile time (compiling a GPU backend in CI needs only `nvcc` or `hipcc`, not a GPU).
+1. **Host code uses a `VOLT::vector` exactly like a `std::vector`**: `v[i]`, range-for, `data()`, `resize`,
+   `push_back`. If a GPU loop wrote it, the first host access brings it back. Take a `const` reference where the
+   host only reads, so the GPU's copy stays current.
+2. **A stage loop checks each vector out**: `stage.Read(v)` to read it, `stage.Write(v)` to read and write it, and
+   uses the returned `VOLT::Span` inside `stage.For`.
+
+In detail:
+
+- **`VOLT::vector<T>`**, for trivially copyable `T`. Where the GPU has its own memory, it keeps a copy there and
+  knows which copy is current; elsewhere it is a plain array and the checks compile away. Each host access checks
+  one byte (a load and a predicted branch), and host threads may index one vector together. `vector(n)`
+  value-initializes like `std::vector`; `vector(n, VOLT::uninitialized)` does not (the first loop's threads then
+  place the pages: NUMA first touch). `VOLT::Memory::Pinned` makes the host memory page-locked, for copies that
+  overlap the loops.
+- **`VOLT::Stage stage("feature")`**: one feature's loops. `stage.Read(v)` uploads `v` only if the GPU's copy is
+  stale; `stage.Write(v)` also makes the host's copy stale.
+- **Undefined elements are never uploaded**: after `clear()`, after `vector(n, VOLT::uninitialized)`, or after
+  `resize(n, VOLT::uninitialized)` from size 0, until the host touches them or a loop writes them. A buffer that a
+  loop fills anew each time is reused with `v.clear(); v.resize(n, VOLT::uninitialized);` before the stage.
+- **`stage.For(n, VOLT_LAMBDA(std::size_t i) { ... })`**: the loop. Its lambda captures spans and plain values; in a
+  member function, members go to locals first (a GPU loop cannot use `this`; on nvcc the function is public). The
+  body must compile for the GPU: `VOLT_FUNCTION` functions, no allocation, virtual calls, I/O or throw.
+- **`stage.Sum<T>`, `Min<T>`, `Max<T>`, `MinLoc<T>`, `MaxLoc<T>`** (`VOLT_LAMBDA(std::size_t i) { return value; }`)
+  and **`stage.ExclusiveScan(v)`**. On the host they are deterministic: fixed blocks joined in order, so results do
+  not depend on the number of threads.
+- **Failures**: `auto fail = stage.Failures();` then `fail(i, code)` in the loop; `stage.Check()` throws
+  `VOLT::LoopError` for the lowest failing item. Loops that do not ask pay nothing.
+- **Asynchrony**: on the GPU, a stage's loops are queued on one stream and the host goes on; host access to a
+  vector waits for the loops that wrote it. `stage.ForAsync` returns a `VOLT::Event` (`Ready()`, `Wait()`).
+  `v.CopyToHostAsync(first, count)` and `v.CopyToDeviceAsync(first, count)` move a range on a second stream, for
+  message buffers in transport waves (see `examples/async_waves.cpp`).
+- **`VOLT::HostParallelFor(feature, n, [&](std::size_t i) { ... })`**: a host-only loop (any C++: `std::vector`, virtual
+  calls, exceptions), serial or on the host's threads. A loop started inside a parallel loop runs serially.
+- `stage.Fill(v, value)` sets every element where the stage runs (nothing is uploaded).
+- **`VOLT::Balance::Uneven`** (the last argument of `For`, `ForAsync` and `HostParallelFor`): items of uneven cost;
+  the host's threads take them in small chunks. `VOLT::ThreadIndex()` is the host thread running an item, for
+  per-thread buffers. `stage.ExclusiveScan(v, count)` scans only the first `count` elements.
+- `VOLT::Atomic*`, `VOLT::Min/Max/Abs/Sqrt/Exp/Log/Log1p/NextAfter/...`, `VOLT::IsFinite/IsNan` (right under fast
+  math), `VOLT::Largest<T>()`, `VOLT::Region` (profiler regions).
 
 ## Features: where each part runs
 
-A feature is a string, such as `"solver.fluxes"`; `""` (no feature) is the default feature. Each feature runs on
-`serial`, `openmp` or `gpu`, chosen in this order by:
-
-1. `VOLT::SetExecution("solver.fluxes", VOLT::Backend::OpenMP, 8)` or `VOLT::Configure("volt.conf")` in code;
-2. the file named by the `VOLT_CONFIG` environment variable (every MPI rank reads it);
-3. the built-in default: OpenMP when VOLT has it, serial otherwise, with `OMP_NUM_THREADS` threads (one thread when
-   it is not set, so MPI ranks never oversubscribe a node by accident).
+A feature is a plain string; `""` (`default` in files) is the default feature. The choice comes from
+`VOLT::SetExecution`/`VOLT::Configure` calls, or from the file named by `VOLT_CONFIG`:
 
 ```
 # feature        backend  threads  gpus
@@ -65,36 +79,37 @@ solver.fluxes    openmp   8        0
 solver.particles gpu      0        1
 ```
 
-`threads` is the number of host threads (0: OpenMP's default); `gpus` is the number of GPUs per rank. With Kokkos,
-the host thread pool is as large as the largest `threads` in the file, fixed at start. A loop started inside a
-parallel loop runs serially on its thread. Arrays shared between features move by themselves; `VOLT_TRACE=1`
-prints every copy between host and GPU with the loop that caused it.
+Without a configuration, loops run on OpenMP with `OMP_NUM_THREADS` threads (one thread when it is not set).
 
 ## Examples
 
-`examples/` has one program per concept: `saxpy`, `reduction`, `compaction`, `features`, `errors`, `class_lambda`
-and `async`. Build them with `-DVOLT_BUILD_EXAMPLES=ON`.
+`examples/` has one program per concept: `saxpy`, `reduction`, `compaction`, `features`, `errors`,
+`class_method` and `async_waves`. Build them with `-DVOLT_BUILD_EXAMPLES=ON`.
 
 ## Building and using VOLT
 
 ```cmake
-add_subdirectory(VOLT)                      # or find_package(VOLT) after installing it
-target_link_libraries(myapp PRIVATE VOLT::volt)
+add_subdirectory(VOLT)                         # or find_package(VOLT) after installing it
+target_link_libraries(mykernels PRIVATE VOLT::volt)       # files that run stages (include VOLT/VOLT.hpp)
+target_link_libraries(myhost PRIVATE VOLT::volt_host)     # files that only hold vectors / run HostParallelFor (VOLT/Host.hpp)
 ```
 
-Every target that includes VOLT, directly or through another library's headers, must link `VOLT::volt`: files
-compiled with different settings would otherwise disagree on VOLT's backends (a file compiled without the OpenMP
-flags of an OpenMP VOLT does not compile).
+With a CUDA or HIP Kokkos, VOLT enables Kokkos' launch compiler: files of targets that link `VOLT::volt` go to
+`nvcc_wrapper`/`hipcc`, and files of `VOLT::volt_host` targets stay on the host compiler, so VTK, CGAL or HDF5
+never meet nvcc. Both kinds of files share `VOLT::vector`s freely. Every target that includes VOLT links one of the
+two (a file compiled without the OpenMP flags of an OpenMP VOLT does not compile).
 
 | CMake option | Default | |
 | --- | --- | --- |
 | `VOLT_WITH_OPENMP` | `ON` | VOLT's host-thread backend |
 | `VOLT_WITH_KOKKOS` | `AUTO` | The GPU backend: `ON`, `OFF`, or `AUTO` (when `find_package(Kokkos)` finds it; set `Kokkos_ROOT`) |
+| `VOLT_STRICT_FP` | `OFF` | No floating-point contraction on the GPU (`--fmad=false`), for results closer to the host's |
 | `VOLT_BUILD_EXAMPLES` | `OFF` | Build `examples/` |
 | `VOLT_BUILD_REGRESSION_TESTS` | `OFF` | Build the THUNDER regression cases |
 
-VOLT starts Kokkos when it first needs it and finalizes it at exit (`VOLT::Finalize()` finalizes it earlier, e.g.
-before `MPI_Finalize` with HIP); a program never calls `Kokkos::initialize`.
+VOLT starts Kokkos when it first needs it and finalizes it at exit: a program calls nothing to start or stop it
+(`VOLT::Finalize()` finalizes it earlier, only for HIP with OFI, where it must stop before `MPI_Finalize`). `VOLT_TRACE=1` prints every copy
+between the host and the GPU.
 
 ## Tests
 
@@ -108,4 +123,5 @@ git submodule update --init regression_tests/THUNDER
 ```
 
 They check `VOLT::vector`'s semantics, that every backend gives the same results (bit for bit on the host, for any
-number of threads), failures, configuration and asynchronous loops.
+number of threads), that copies happen only when needed (counted), host-only and loop files sharing vectors,
+failures, configuration, asynchronous loops and range copies.

@@ -1,6 +1,6 @@
 /*! \file Atomic.hpp
-  \brief Atomic updates of one value, for loops whose items write the same element (tallies, counters). They work
-  on every backend: Kokkos' atomics with Kokkos, the compiler's atomic builtins otherwise.
+  \brief Atomic updates of one value, for loops whose items write the same element (counters, tallies). On the
+  device they are Kokkos' atomics; on the host, the compiler's atomic builtins (whatever Kokkos' host backend is).
 */
 #ifndef VOLT_ATOMIC_HPP
 #define VOLT_ATOMIC_HPP
@@ -9,8 +9,9 @@
 
 #include <type_traits>
 #include "VOLT/Macros.hpp"
-#ifdef VOLT_WITH_KOKKOS
-#include <Kokkos_Core.hpp>
+#if defined(VOLT_WITH_KOKKOS) && defined(VOLT_DEVICE_CODE)
+#include <Kokkos_Atomic.hpp>
+#define VOLT_DETAIL_DEVICE_ATOMICS 1
 #endif
 
 namespace VOLT
@@ -21,7 +22,7 @@ inline namespace VOLT_ABI_NAMESPACE
 template<typename T>
 VOLT_INLINE_FUNCTION void AtomicAdd(T *target, T value)
 {
-#ifdef VOLT_WITH_KOKKOS
+#ifdef VOLT_DETAIL_DEVICE_ATOMICS
     Kokkos::atomic_add(target, value);
 #else
     if constexpr(std::is_integral_v<T>)
@@ -44,11 +45,23 @@ VOLT_INLINE_FUNCTION void AtomicAdd(T *target, T value)
 template<typename T>
 VOLT_INLINE_FUNCTION T AtomicFetchAdd(T *target, T value)
 {
-#ifdef VOLT_WITH_KOKKOS
+#ifdef VOLT_DETAIL_DEVICE_ATOMICS
     return Kokkos::atomic_fetch_add(target, value);
 #else
-    static_assert(std::is_integral_v<T>, "VOLT::AtomicFetchAdd: integral types only without Kokkos");
+    static_assert(std::is_integral_v<T>, "VOLT::AtomicFetchAdd: integral types only");
     return __atomic_fetch_add(target, value, __ATOMIC_RELAXED);
+#endif
+}
+
+//! \brief *target |= value, atomically; returns the old value
+template<typename T>
+VOLT_INLINE_FUNCTION T AtomicFetchOr(T *target, T value)
+{
+    static_assert(std::is_integral_v<T>, "VOLT::AtomicFetchOr: integral types only");
+#ifdef VOLT_DETAIL_DEVICE_ATOMICS
+    return Kokkos::atomic_fetch_or(target, value);
+#else
+    return __atomic_fetch_or(target, value, __ATOMIC_RELAXED);
 #endif
 }
 
@@ -56,7 +69,7 @@ VOLT_INLINE_FUNCTION T AtomicFetchAdd(T *target, T value)
 template<typename T>
 VOLT_INLINE_FUNCTION T AtomicFetchMin(T *target, T value)
 {
-#ifdef VOLT_WITH_KOKKOS
+#ifdef VOLT_DETAIL_DEVICE_ATOMICS
     return Kokkos::atomic_fetch_min(target, value);
 #else
     T expected;
@@ -73,7 +86,7 @@ VOLT_INLINE_FUNCTION T AtomicFetchMin(T *target, T value)
 template<typename T>
 VOLT_INLINE_FUNCTION T AtomicFetchMax(T *target, T value)
 {
-#ifdef VOLT_WITH_KOKKOS
+#ifdef VOLT_DETAIL_DEVICE_ATOMICS
     return Kokkos::atomic_fetch_max(target, value);
 #else
     T expected;

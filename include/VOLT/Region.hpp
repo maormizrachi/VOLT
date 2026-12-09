@@ -9,28 +9,17 @@
 #ifndef VOLT_REGION_HPP
 #define VOLT_REGION_HPP
 
-#include "VOLT/detail/Abi.hpp"
-
-#ifdef VOLT_WITH_KOKKOS
-#include <Kokkos_Core.hpp>
-#endif
+#include "VOLT/detail/Runtime.hpp"
 
 namespace VOLT
-{
-inline namespace VOLT_ABI_NAMESPACE
 {
 class Region
 {
 public:
-    explicit Region(const char *name)
+    explicit Region(const char *name) : active_(detail::RegionsActive())
     {
-#ifdef VOLT_WITH_KOKKOS
-        this->active_ = Kokkos::is_initialized();
         if(this->active_)
-            Kokkos::Profiling::pushRegion(name);
-#else
-        (void)name;
-#endif
+            detail::PushRegion(name);
     }
 
     Region(const Region &) = delete;
@@ -38,18 +27,13 @@ public:
 
     ~Region()
     {
-#ifdef VOLT_WITH_KOKKOS
         if(this->active_)
-            Kokkos::Profiling::popRegion();
-#endif
+            detail::PopRegion();
     }
 
 private:
-#ifdef VOLT_WITH_KOKKOS
-    bool active_ = false;
-#endif
+    bool active_;
 };
-} // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT
 
 #endif // VOLT_REGION_HPP

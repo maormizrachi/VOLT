@@ -30,9 +30,13 @@ class Scaler
 public:
     explicit Scaler(double factor) : factor_(factor) {}
 
+    // A member function: the members the loop uses go to locals
     void Apply(VOLT::vector<double> &values) const
     {
-        VOLT_CLASS_FOR("test", values.size(), i) { values[i] *= factor_; };
+        VOLT::Stage stage("test");
+        auto v = stage.Write(values);
+        const double factor = this->factor_;
+        stage.For(v.size(), VOLT_LAMBDA(std::size_t i) { v[i] *= factor; });
     }
 
 private:
@@ -43,28 +47,34 @@ Results Run()
 {
     const std::size_t n = 1000003;
     Results results;
-    VOLT::vector<double> field(n);
-    VOLT_FOR("test", n, i) { field[i] = Wave(i); };
+    VOLT::vector<double> field(n, VOLT::uninitialized);
+    {
+        VOLT::Stage stage("test");
+        auto f = stage.Write(field);
+        stage.For(n, VOLT_LAMBDA(std::size_t i) { f[i] = Wave(i); });
+    }
     Scaler(1.5).Apply(field);
-    VOLT::vector<const double> read = field;
-    results.sum = VOLT::Reduce<VOLT::Sum<double>>("test", n, VOLT_LAMBDA(std::size_t i, double &s) { s += read[i]; });
-    results.smallest = VOLT::Reduce<VOLT::MinLoc<double>>(
-        "test", n, VOLT_LAMBDA(std::size_t i, VOLT::ValueLocation<double> &m) { m.KeepMin(read[i], i); });
-    results.largest = VOLT::Reduce<VOLT::Maximum<double>>("test", n,
-                                                          VOLT_LAMBDA(std::size_t i, double &m) { m = VOLT::Max(m, read[i]); });
-    VOLT::vector<long> counts(n);
-    VOLT_FOR("test", n, i) { counts[i] = static_cast<long>(i % 7); };
-    results.total = VOLT::ExclusiveScan("test", counts);
-    results.offsets = std::move(counts).release();
+    VOLT::Stage stage("test");
+    auto read = stage.Read(field);
+    results.sum = stage.Sum<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
+    results.smallest = stage.MinLoc<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
+    results.largest = stage.Max<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
+    VOLT::vector<long> counts(n, VOLT::uninitialized);
+    auto c = stage.Write(counts);
+    stage.For(n, VOLT_LAMBDA(std::size_t i) { c[i] = static_cast<long>(i % 7); });
+    results.total = stage.ExclusiveScan(counts);
+    results.offsets = counts.to_std();
 
-    // Loops inside a host loop run serially on their thread
+    // Stages inside a host loop run serially on their thread
     const std::size_t blocks = 64, perBlock = 1000;
     VOLT::vector<double> nested(blocks * perBlock);
-    VOLT::HostFor("test", blocks, [&](std::size_t block) {
-        VOLT_FOR("test", perBlock, j) { nested[block * perBlock + j] = Wave(block * perBlock + j); };
+    VOLT::HostParallelFor("test", blocks, [&](std::size_t block) {
+        VOLT::Stage inner("test");
+        auto out = inner.Write(nested);
+        inner.For(perBlock, VOLT_LAMBDA(std::size_t j) { out[block * perBlock + j] = Wave(block * perBlock + j); });
     });
-    results.nested = std::move(nested).release();
-    results.field = std::move(field).release();
+    results.nested = nested.to_std();
+    results.field = field.to_std();
     return results;
 }
 

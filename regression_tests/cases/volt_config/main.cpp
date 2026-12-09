@@ -68,7 +68,9 @@ int main()
     // Loops run whatever the feature's backend (a device without Kokkos runs on the host's threads)
     VOLT::SetExecution("solver.particles", VOLT::Backend::Device);
     VOLT::vector<double> values(1000, 1.0);
-    VOLT_FOR("solver.particles", values.size(), i) { values[i] += 1.0; };
+    VOLT::Stage stage("solver.particles");
+    auto v = stage.Write(values);
+    stage.For(values.size(), VOLT_LAMBDA(std::size_t i) { v[i] += 1.0; });
     report.Check("device_feature_runs", values[999] == 2.0);
     return report.Finish();
 }

@@ -1,4 +1,5 @@
-# One executable per VOLT regression case: every directory of cases/ with a REGRESSION_INFO and a main.cpp
+# One executable per VOLT regression case: every directory of cases/ with a REGRESSION_INFO and a main.cpp. A case's
+# host.cpp, if any, is compiled as a host-only file (VOLT::volt_host: no Kokkos) and linked in.
 file(GLOB _volt_case_infos CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*/REGRESSION_INFO")
 list(SORT _volt_case_infos)
 foreach(_volt_info IN LISTS _volt_case_infos)
@@ -11,4 +12,9 @@ foreach(_volt_info IN LISTS _volt_case_infos)
   add_executable(${_volt_case} "${_volt_case_dir}/main.cpp")
   target_include_directories(${_volt_case} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib")
   target_link_libraries(${_volt_case} PRIVATE VOLT::volt)
+  if(EXISTS "${_volt_case_dir}/host.cpp")
+    add_library(${_volt_case}_host OBJECT "${_volt_case_dir}/host.cpp")
+    target_link_libraries(${_volt_case}_host PRIVATE VOLT::volt_host)
+    target_link_libraries(${_volt_case} PRIVATE ${_volt_case}_host)
+  endif()
 endforeach()

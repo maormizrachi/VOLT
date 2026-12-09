@@ -1,48 +1,33 @@
-// Errors: VOLT_REQUIRE in a loop, reported after the loop for the lowest failing item (wherever it ran); a host
-// loop rethrows the exception of its lowest failing item.
+// Failures: a loop cannot throw (it may run on a GPU), so it records them; Check throws the lowest item's
 #include <cstdio>
-#include <stdexcept>
 #include "VOLT/VOLT.hpp"
 
-enum Failure : unsigned
+enum Code : unsigned
 {
-    NegativeValue = 1
+    NegativeDensity = 1
 };
 
 int main()
 {
-    const std::size_t n = 10000;
-    VOLT::vector<double> value(n, 1.0);
-    value[4321] = -1.0;
-    value[7777] = -2.0;
+    VOLT::vector<double> density(1000, 1.0);
+    density[123] = -1.0;
+    density[456] = -2.0;
 
-    int ok = 0;
+    VOLT::Stage stage("example.errors");
+    auto d = stage.Read(density);
+    auto fail = stage.Failures();
+    stage.For(density.size(), VOLT_LAMBDA(std::size_t i) {
+        if(d[i] < 0)
+            fail(i, NegativeDensity);
+    });
     try
     {
-        VOLT_FOR(n, i)
-        {
-            VOLT_REQUIRE(value[i] > 0, NegativeValue);
-            value[i] = VOLT::Sqrt(value[i]);
-        };
+        stage.Check();
     }
     catch(const VOLT::LoopError &error)
     {
-        // A detailed report belongs on the host, where the data is at hand
-        std::printf("%s (value %g)\n", error.what(), value[error.index()]);
-        ok += error.index() == 4321 and error.code() == NegativeValue;
+        std::printf("%s\n", error.what());
+        return error.index() == 123 ? 0 : 1;
     }
-
-    try
-    {
-        VOLT::HostFor(n, [&](std::size_t i) {
-            if(i == 100 or i == 9000)
-                throw std::runtime_error("bad item " + std::to_string(i));
-        });
-    }
-    catch(const std::runtime_error &error)
-    {
-        std::printf("HostFor: %s\n", error.what());
-        ok += std::string(error.what()) == "bad item 100";
-    }
-    return ok == 2 ? 0 : 1;
+    return 1;
 }

@@ -1,5 +1,5 @@
-// Failures: the lowest failing item is reported whatever the backend; the serial backend stops there, as a plain
-// loop that throws would; host loops rethrow the exception of their lowest failing item.
+// Failures: a loop records them in stage.Failures(); stage.Check() throws the lowest failing item's, whatever the
+// backend; host loops rethrow the exception of their lowest failing item.
 #include <stdexcept>
 #include <string>
 #include "VOLT/VOLT.hpp"
@@ -23,17 +23,23 @@ VOLT::LoopError Fail(std::size_t &ran)
     VOLT::vector<int> visited(n, 0);
     try
     {
-        VOLT_FOR("test", n, i)
-        {
-            visited[i] = 1;
-            VOLT_REQUIRE(values[i] >= 0, Negative);
-            VOLT_REQUIRE(values[i] < 1e20, TooLarge);
-        };
+        VOLT::Stage stage("test");
+        auto v = stage.Read(values);
+        auto seen = stage.Write(visited);
+        auto fail = stage.Failures();
+        stage.For(n, VOLT_LAMBDA(std::size_t i) {
+            seen[i] = 1;
+            if(v[i] < 0)
+                return fail(i, Negative);
+            if(v[i] >= 1e20)
+                return fail(i, TooLarge);
+        });
+        stage.Check();
     }
     catch(const VOLT::LoopError &error)
     {
         ran = 0;
-        for(int v : visited)
+        for(int v : std::as_const(visited))
             ran += static_cast<std::size_t>(v);
         return error;
     }
@@ -46,19 +52,14 @@ int main()
     Report report;
     std::size_t ran = 0;
 
-    VOLT::SetExecution("test", VOLT::Backend::Serial);
-    VOLT::LoopError serial = Fail(ran);
-    report.Check("serial_lowest_item", serial.index() == 5003 and serial.code() == TooLarge);
-    report.Check("serial_stops_at_failure", ran == 5004);
-    report.Check("message_names_the_loop", std::string(serial.what()).find("main.cpp") != std::string::npos);
-
-    for(VOLT::Backend backend : {VOLT::Backend::OpenMP, VOLT::Backend::Device})
+    for(VOLT::Backend backend : {VOLT::Backend::Serial, VOLT::Backend::OpenMP, VOLT::Backend::Device})
     {
         VOLT::SetExecution("test", backend, 4);
         VOLT::LoopError error = Fail(ran);
         const std::string name = VOLT::BackendName(backend);
         report.Check(name + "_lowest_item", error.index() == 5003 and error.code() == TooLarge);
         report.Check(name + "_runs_every_item", ran == 20000);
+        report.Check(name + "_message_names_the_stage", std::string(error.what()).find("main.cpp") != std::string::npos);
     }
 
     for(VOLT::Backend backend : {VOLT::Backend::Serial, VOLT::Backend::OpenMP})
@@ -67,7 +68,7 @@ int main()
         std::string message;
         try
         {
-            VOLT::HostFor("test", 10000, [](std::size_t i) {
+            VOLT::HostParallelFor("test", 10000, [](std::size_t i) {
                 if(i == 777 or i == 9999 or i == 4096)
                     throw std::runtime_error("item " + std::to_string(i));
             });
@@ -79,12 +80,19 @@ int main()
         report.Check(std::string("hostfor_") + VOLT::BackendName(backend) + "_lowest_exception", message == "item 777");
     }
 
-    // A loop that does not fail throws nothing, and the next loop starts clean
+    // A loop that does not fail throws nothing
     bool clean = true;
     try
     {
         VOLT::vector<double> ok(100, 1.0);
-        VOLT_FOR("test", ok.size(), i) { VOLT_REQUIRE(ok[i] > 0, Negative); };
+        VOLT::Stage stage("test");
+        auto v = stage.Read(ok);
+        auto fail = stage.Failures();
+        stage.For(ok.size(), VOLT_LAMBDA(std::size_t i) {
+            if(not(v[i] > 0))
+                fail(i, Negative);
+        });
+        stage.Check();
     }
     catch(...)
     {
