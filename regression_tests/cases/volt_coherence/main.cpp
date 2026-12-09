@@ -91,6 +91,28 @@ int main()
                                                                 std::as_const(grown)[n - 1] == 1.0);
     }
 
+    // A vector a device loop wrote grows on the device: no copies, and the next loop sees its elements
+    {
+        VOLT::SetExecution("test", VOLT::Backend::Device);
+        VOLT::vector<double> pool(n, VOLT::uninitialized);
+        {
+            VOLT::Stage stage("test");
+            auto out = stage.Write(pool);
+            stage.For(n, VOLT_LAMBDA(std::size_t i) { out[i] = static_cast<double>(i); });
+        }
+        const auto start = VOLT::detail::Copies();
+        pool.resize(3 * n, VOLT::uninitialized);
+        {
+            VOLT::Stage stage("test");
+            auto values = stage.Write(pool);
+            stage.For(n, VOLT_LAMBDA(std::size_t i) { values[2 * n + i] = values[i] + 1.0; });
+        }
+        const auto counts = Since(start);
+        const VOLT::vector<double> &grown = pool;
+        report.Check("device_vector_grows_on_device", counts.uploads == 0 and counts.downloads == 0 and
+                                                          grown[n - 1] == double(n - 1) and grown[3 * n - 1] == double(n));
+    }
+
     // Host threads index a vector a device loop wrote: it comes back once, and every thread sees its elements
     {
         VOLT::SetExecution("test", VOLT::Backend::Device);

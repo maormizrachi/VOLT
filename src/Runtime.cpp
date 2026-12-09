@@ -468,6 +468,23 @@ void CopyToHost(void *host, const void *device, std::size_t bytes, Stream stream
 #endif
 }
 
+void CopyOnDevice(void *to, const void *from, std::size_t bytes, Stream stream)
+{
+    if(Trace())
+        std::fprintf(stderr, "VOLT: device copy %zu bytes\n", bytes);
+#ifdef VOLT_WITH_KOKKOS
+    Kokkos::View<char *, DeviceMemory, Kokkos::MemoryTraits<Kokkos::Unmanaged>> target(static_cast<char *>(to), bytes);
+    Kokkos::View<const char *, DeviceMemory, Kokkos::MemoryTraits<Kokkos::Unmanaged>> source(
+        static_cast<const char *>(from), bytes);
+    Kokkos::deep_copy(Space(stream), target, source);
+#else
+    (void)to;
+    (void)from;
+    (void)bytes;
+    (void)stream;
+#endif
+}
+
 void FenceStream(Stream stream, const char *label)
 {
 #ifdef VOLT_WITH_KOKKOS
@@ -672,6 +689,19 @@ void DeviceCopy::EnsureDeviceLocked(State &state, std::size_t bytes)
     SetBits(state, 0, DeviceCurrent);
     const std::size_t capacity = bytes + bytes / 8;
     this->device = AllocateDevice(capacity);
+    this->deviceBytes = capacity;
+}
+
+void DeviceCopy::Grow(std::size_t keptBytes, std::size_t bytes)
+{
+    std::lock_guard<std::mutex> guard(this->lock);
+    if(bytes <= this->deviceBytes)
+        return;
+    const std::size_t capacity = bytes + bytes / 8;
+    void *fresh = AllocateDevice(capacity);
+    CopyOnDevice(fresh, this->device, keptBytes, Stream::Compute); // after the loops that wrote them
+    FreeDevice(this->device); // waits for the copy
+    this->device = fresh;
     this->deviceBytes = capacity;
 }
 

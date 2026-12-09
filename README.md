@@ -46,6 +46,8 @@ In detail:
 - **Undefined elements are never uploaded**: after `clear()`, after `vector(n, VOLT::uninitialized)`, or after
   `resize(n, VOLT::uninitialized)` from size 0, until the host touches them or a loop writes them. A buffer that a
   loop fills anew each time is reused with `v.clear(); v.resize(n, VOLT::uninitialized);` before the stage.
+- **Growing keeps the elements where they are**: `resize(n, VOLT::uninitialized)` on a vector a GPU loop wrote grows
+  it on the GPU (a copy there), not through the host.
 - **`stage.For(n, VOLT_LAMBDA(std::size_t i) { ... })`**: the loop. Its lambda captures spans and plain values; in a
   member function, members go to locals first (a GPU loop cannot use `this`; on nvcc the function is public). The
   body must compile for the GPU: `VOLT_FUNCTION` functions, no allocation, virtual calls, I/O or throw.

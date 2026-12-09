@@ -16,6 +16,8 @@
      VOLT::uninitialized, or after resize(n, VOLT::uninitialized) from size 0, until the host touches them or a
      loop writes them. A buffer a loop fills anew each time is reused with clear() and then
      resize(n, VOLT::uninitialized), and is never uploaded.
+   - resize(n, VOLT::uninitialized) keeps the elements where they are current: a vector a loop wrote grows on the
+     device (a copy there), not through the host.
   Elsewhere there is one copy, and all of this compiles away: the vector is a plain array.
 
   Unlike std::vector, the elements are trivially copyable (they are copied with memcpy, to the device and when the
@@ -115,6 +117,9 @@ struct DeviceCopy
 
     //! \brief The device's elements for a loop (uploads them unless they are current, undefined, or overwritten)
     void *ForDevice(State &state, const void *host, std::size_t bytes, Use use, bool pinned);
+
+    //! \brief Room for `bytes` on the device, keeping the first `keptBytes` (copied on the device; the state stays)
+    void Grow(std::size_t keptBytes, std::size_t bytes);
 
     Event CopyRangeToHost(State &state, void *host, std::size_t offset, std::size_t bytes);
     Event CopyRangeToDevice(State &state, const void *host, std::size_t offset, std::size_t bytes,
@@ -476,8 +481,11 @@ private:
         }
         if constexpr(VOLT_SEPARATE_DEVICE)
         {
-            if(not written and (kept == 0 or (this->state_.load(std::memory_order_relaxed) & detail::Undefined)))
+            const unsigned char state = this->state_.load(std::memory_order_relaxed);
+            if(not written and (kept == 0 or (state & detail::Undefined)))
                 this->Device()->SetUndefined(this->state_);
+            else if(not written and (state & detail::DeviceCurrent))
+                this->Device()->Grow(kept * sizeof(T), count * sizeof(T)); // the host's copy may stay stale
             else
                 this->ForHost(true);
         }
@@ -488,14 +496,21 @@ private:
         return old;
     }
 
-    //! \brief Moves the elements to a new buffer of `capacity` elements (at least size_)
+    //! \brief Moves the elements to a new buffer of `capacity` elements (at least size_); stale ones are not copied
     void Reallocate(std::size_t capacity, bool exact = false)
     {
         if(capacity == this->capacity_ or (capacity < this->capacity_ and not exact))
             return;
         T *fresh = capacity > 0 ? static_cast<T *>(detail::AllocateHost(capacity * sizeof(T), this->Pinned()))
                                 : nullptr;
-        if(this->size_ > 0)
+        bool current = true;
+        if constexpr(VOLT_SEPARATE_DEVICE)
+            if(this->device_)
+            {
+                this->device_->WaitHostIdle(this->state_); // a copy in flight finishes first
+                current = not(this->state_.load(std::memory_order_relaxed) & detail::HostStale);
+            }
+        if(this->size_ > 0 and current)
             std::memcpy(static_cast<void *>(fresh), this->data_, this->size_ * sizeof(T));
         this->Free();
         this->data_ = fresh;

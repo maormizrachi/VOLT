@@ -39,6 +39,7 @@ void FreeDevice(void *pointer);
 //! \brief Copies queued on `stream` (they return before they finish; FenceStream waits)
 void CopyToDevice(void *device, const void *host, std::size_t bytes, Stream stream);
 void CopyToHost(void *host, const void *device, std::size_t bytes, Stream stream);
+void CopyOnDevice(void *to, const void *from, std::size_t bytes, Stream stream);
 void FenceStream(Stream stream, const char *label);
 
 //! \brief The copies between the host and the device so far (VOLT_TRACE=1 also prints each one)
