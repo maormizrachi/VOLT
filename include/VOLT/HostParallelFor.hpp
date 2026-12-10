@@ -25,13 +25,14 @@
 
 namespace VOLT
 {
-/*! \brief How the items of a loop's host threads are handed out: Even (each thread a fixed share, the default: the
-  same items each time, for memory locality) or Uneven (threads take a few items at a time as they finish, for items
-  of very different costs, such as particles of different path lengths). The device ignores it. */
-enum class Balance
+/*! \brief How the items of a loop's host threads are handed out, as OpenMP's schedules: Static (each thread a fixed
+  share, the default: the same items each time, for memory locality) or Dynamic (threads take a few items at a time as
+  they finish, for items of very different costs, such as particles of different path lengths). The device ignores
+  it. */
+enum class Sched
 {
-    Even,
-    Uneven
+    Static,
+    Dynamic
 };
 
 /*! \brief The index of the host thread that runs the calling loop item, in [0, MaxThreads()): 0 outside a parallel
@@ -106,15 +107,15 @@ inline Execution Effective(std::string_view feature, bool hostOnly)
     return execution;
 }
 
-//! \brief Runs body(i) for i in [0, n) serially or on `execution.threads` threads, handed out as `balance` says
+//! \brief Runs body(i) for i in [0, n) serially or on `execution.threads` threads, handed out as `sched` says
 template<typename Body>
-void RunHost(const Execution &execution, std::size_t n, const Body &body, Balance balance = Balance::Even)
+void RunHost(const Execution &execution, std::size_t n, const Body &body, Sched sched = Sched::Static)
 {
 #ifdef _OPENMP
     if(execution.backend == Backend::OpenMP)
     {
         const std::int64_t count = static_cast<std::int64_t>(n);
-        if(balance == Balance::Uneven)
+        if(sched == Sched::Dynamic)
         {
 #pragma omp parallel for schedule(dynamic, 4) num_threads(execution.threads)
             for(std::int64_t i = 0; i < count; ++i)
@@ -128,7 +129,7 @@ void RunHost(const Execution &execution, std::size_t n, const Body &body, Balanc
     }
 #endif
     (void)execution;
-    (void)balance;
+    (void)sched;
     for(std::size_t i = 0; i < n; ++i)
         body(i);
 }
@@ -146,10 +147,10 @@ inline int Threads(std::string_view feature = {})
 
 /*! \brief Runs body(i) for i in [0, n) serially or on the host's threads, as `feature` is configured (a feature
   configured for the device runs on the host's threads). With parallel false (a body that is not thread safe), the
-  loop is serial whatever the feature; balance hands out the items as in Stage::For. */
+  loop is serial whatever the feature; sched hands out the items as in Stage::For. */
 template<typename Body>
 void HostParallelFor(std::string_view feature, std::size_t n, const Body &body, bool parallel = true,
-             Balance balance = Balance::Even)
+             Sched sched = Sched::Static)
 {
     const Execution execution = parallel ? detail::Effective(feature, true) : Execution{Backend::Serial, 1, 0};
     if(execution.backend == Backend::Serial)
@@ -175,7 +176,7 @@ void HostParallelFor(std::string_view feature, std::size_t n, const Body &body, 
                 error = std::current_exception();
             }
         }
-    }, balance);
+    }, sched);
     if(error)
         std::rethrow_exception(error);
 }

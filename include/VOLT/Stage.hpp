@@ -308,9 +308,9 @@ public:
                             this->label_);
     }
 
-    //! \brief Runs body(i) for i in [0, n); on the device it is queued and the host goes on (see Balance)
+    //! \brief Runs body(i) for i in [0, n); on the device it is queued and the host goes on (see Sched)
     template<typename Body>
-    void For(std::size_t n, const Body &body, Balance balance = Balance::Even)
+    void For(std::size_t n, const Body &body, Sched sched = Sched::Static)
     {
         if(n == 0)
             return;
@@ -321,14 +321,14 @@ public:
             return;
         }
 #endif
-        detail::RunHost(this->execution_, n, body, balance);
+        detail::RunHost(this->execution_, n, body, sched);
     }
 
     //! \brief For, and the event of its completion (complete at once on the host)
     template<typename Body>
-    Event ForAsync(std::size_t n, const Body &body, Balance balance = Balance::Even)
+    Event ForAsync(std::size_t n, const Body &body, Sched sched = Sched::Static)
     {
-        this->For(n, body, balance);
+        this->For(n, body, sched);
         return this->OnDevice() ? Event::Record(detail::Stream::Compute) : Event();
     }
 

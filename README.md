@@ -63,9 +63,10 @@ In detail:
 - **`VOLT::HostParallelFor(feature, n, [&](std::size_t i) { ... })`**: a host-only loop (any C++: `std::vector`, virtual
   calls, exceptions), serial or on the host's threads. A loop started inside a parallel loop runs serially.
 - `stage.Fill(v, value)` sets every element where the stage runs (nothing is uploaded).
-- **`VOLT::Balance::Uneven`** (the last argument of `For`, `ForAsync` and `HostParallelFor`): items of uneven cost;
-  the host's threads take them in small chunks. `VOLT::ThreadIndex()` is the host thread running an item, for
-  per-thread buffers. `stage.ExclusiveScan(v, count)` scans only the first `count` elements.
+- **`VOLT::Sched::Dynamic`** (the last argument of `For`, `ForAsync` and `HostParallelFor`; the default is
+  `VOLT::Sched::Static`, as OpenMP's schedules): items of uneven cost; the host's threads take them in small chunks.
+  `VOLT::ThreadIndex()` is the host thread running an item, for per-thread buffers. `stage.ExclusiveScan(v, count)`
+  scans only the first `count` elements.
 - `VOLT::Atomic*`, `VOLT::Min/Max/Abs/Sqrt/Exp/Log/Log1p/NextAfter/...`, `VOLT::IsFinite/IsNan` (right under fast
   math), `VOLT::Largest<T>()`, `VOLT::Region` (profiler regions).
 
