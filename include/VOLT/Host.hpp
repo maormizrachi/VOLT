@@ -7,6 +7,7 @@
 #define VOLT_HOST_HPP
 
 #include "VOLT/Config.hpp"
+#include "VOLT/Cpu.hpp"
 #include "VOLT/Event.hpp"
 #include "VOLT/HostParallelFor.hpp"
 #include "VOLT/Finalize.hpp"
