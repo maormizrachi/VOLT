@@ -11,6 +11,13 @@
 #define VOLT_VOLT_HPP
 
 #include "VOLT/Host.hpp"
+
+// With a device of separate memory, a file that runs stages but is not compiled with VOLT::volt (which defines
+// VOLT_WITH_KOKKOS) would run its stages on the host without a word: it is an error instead
+#if VOLT_SEPARATE_DEVICE and not defined(VOLT_WITH_KOKKOS)
+#error "VOLT/VOLT.hpp: this file runs VOLT stages, so it must be compiled with VOLT::volt (through Kokkos' compiler)"
+#endif
+
 #include "VOLT/Atomic.hpp"
 #include "VOLT/Stage.hpp"
 
