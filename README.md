@@ -82,7 +82,12 @@ solver.fluxes    openmp   8        0
 solver.particles gpu      0        1
 ```
 
+Names form a hierarchy at their dots: a feature that is not configured runs as its nearest configured parent, so
+`solver.fluxes.hllc` runs as `solver.fluxes` until it has a line of its own, then as `solver`, then as `default`.
 Without a configuration, loops run on OpenMP with `OMP_NUM_THREADS` threads (one thread when it is not set).
+
+A stage's spans are valid only in that stage's loops: data that several stages share through raw pointers must be
+checked out by stages of one feature.
 
 ## Examples
 

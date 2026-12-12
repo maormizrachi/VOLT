@@ -111,15 +111,22 @@ public:
     }
 
 private:
+    // The feature's own setting, else its nearest configured parent's ("a.b.c", "a.b", "a", then the default)
     Execution Lookup(std::string_view feature)
     {
         std::lock_guard<std::mutex> guard(this->lock_);
         this->LoadEnvironment();
-        auto found = this->features_.find(std::string(feature));
-        if(found != this->features_.end())
-            return found->second;
-        found = this->features_.find(std::string());
-        return found != this->features_.end() ? found->second : BuiltinDefault();
+        std::string name(feature);
+        while(true)
+        {
+            const auto found = this->features_.find(name);
+            if(found != this->features_.end())
+                return found->second;
+            if(name.empty())
+                return BuiltinDefault();
+            const std::size_t dot = name.rfind('.');
+            name.resize(dot == std::string::npos ? 0 : dot);
+        }
     }
 
     void LoadEnvironment()

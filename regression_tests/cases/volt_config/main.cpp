@@ -1,5 +1,5 @@
-// Configuration: VOLT_CONFIG is read on first use; Configure and SetExecution replace it; unknown features use the
-// default feature; malformed files throw.
+// Configuration: VOLT_CONFIG is read on first use; Configure and SetExecution replace it; unknown features use their
+// nearest configured parent, then the default feature; malformed files throw.
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
@@ -23,11 +23,18 @@ int main()
     report.Check("file_feature", fluxes.backend == VOLT::Backend::OpenMP and fluxes.threads == 3);
     report.Check("file_default", VOLT::GetExecution().backend == VOLT::Backend::Serial);
     report.Check("unknown_feature_uses_default", VOLT::GetExecution("solver.mesh").backend == VOLT::Backend::Serial);
+    const VOLT::Execution child = VOLT::GetExecution("solver.fluxes.hllc");
+    report.Check("child_uses_parent", child.backend == VOLT::Backend::OpenMP and child.threads == 3);
+    report.Check("prefix_is_not_parent", VOLT::GetExecution("solver.fluxesx").backend == VOLT::Backend::Serial);
     const VOLT::Execution transport = VOLT::GetExecution("solver.particles");
     report.Check("file_gpu", transport.backend == VOLT::Backend::Device and transport.gpus == 1);
 
     VOLT::SetExecution("solver.fluxes", VOLT::Backend::Serial);
     report.Check("set_execution", VOLT::GetExecution("solver.fluxes").backend == VOLT::Backend::Serial);
+    report.Check("child_follows_parent_change", VOLT::GetExecution("solver.fluxes.hllc").backend == VOLT::Backend::Serial);
+    VOLT::SetExecution("solver.fluxes.hllc", VOLT::Backend::OpenMP, 2);
+    report.Check("child_own_setting", VOLT::GetExecution("solver.fluxes.hllc").threads == 2 and
+                 VOLT::GetExecution("solver.fluxes").backend == VOLT::Backend::Serial);
 
     VOLT::ConfigureFromString("default openmp 2 0\n");
     report.Check("configure_replaces_default", VOLT::GetExecution("anything").backend == VOLT::Backend::OpenMP);

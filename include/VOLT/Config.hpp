@@ -2,7 +2,9 @@
   \brief Where each feature's loops run. A feature is a plain string ("solver.fluxes"); the empty string is the
   default feature. The choice comes, in this order, from SetExecution/Configure calls, from the file named by the
   VOLT_CONFIG environment variable, or from the built-in default (OpenMP when VOLT has it, Serial otherwise; with
-  OMP_NUM_THREADS threads, one thread when it is not set).
+  OMP_NUM_THREADS threads, one thread when it is not set). Names form a hierarchy at their dots: a feature that is
+  not configured runs as its nearest configured parent ("solver.fluxes.hllc" as "solver.fluxes", then "solver", then
+  the default feature).
 
   The file has one line per feature (`#` starts a comment; `default` names the default feature):
 
@@ -45,7 +47,7 @@ const char *BackendName(Backend backend);
 //! \brief Parses "serial", "openmp" or "gpu" (also "device"); throws std::invalid_argument otherwise
 Backend ParseBackend(std::string_view name);
 
-//! \brief How `feature` runs ("" is the default feature), as configured
+//! \brief How `feature` runs ("" is the default feature), as configured for it or for its nearest parent
 Execution GetExecution(std::string_view feature = {});
 
 //! \brief Sets how `feature` runs ("" is the default feature). The backend may change at any time; with Kokkos,
