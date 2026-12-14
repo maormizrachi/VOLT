@@ -4,5 +4,4 @@ TAGS="serial"
 CATEGORY="code_correctness"
 CHECK_FUNCTION="check_volt_case"
 TIMEOUT=600
-SLURM_PARTITION=socket
 SBATCH_ARGS="--cpus-per-task=8"
