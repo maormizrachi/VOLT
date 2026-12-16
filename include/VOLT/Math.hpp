@@ -64,19 +64,27 @@ VOLT_INLINE_FUNCTION double CopySign(double x, double sign) { return ::copysign(
 
 namespace detail
 {
+// std::memcpy is host-only under HIP; the compiler's builtin works on the device and needs no header
+#ifdef VOLT_DEVICE_CODE
+#define VOLT_DETAIL_MEMCPY __builtin_memcpy
+#else
+#define VOLT_DETAIL_MEMCPY std::memcpy
+#endif
+
 VOLT_INLINE_FUNCTION std::uint64_t Bits(double x)
 {
     std::uint64_t bits;
-    std::memcpy(&bits, &x, sizeof(bits));
+    VOLT_DETAIL_MEMCPY(&bits, &x, sizeof(bits));
     return bits;
 }
 
 VOLT_INLINE_FUNCTION std::uint32_t Bits(float x)
 {
     std::uint32_t bits;
-    std::memcpy(&bits, &x, sizeof(bits));
+    VOLT_DETAIL_MEMCPY(&bits, &x, sizeof(bits));
     return bits;
 }
+#undef VOLT_DETAIL_MEMCPY
 } // namespace detail
 
 // A value is finite when its exponent is not all ones; it is NaN when, besides, its mantissa is not zero
