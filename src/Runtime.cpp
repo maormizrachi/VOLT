@@ -1,6 +1,6 @@
 /*! \file Runtime.cpp
-  \brief VOLT's compiled part: the configuration, Kokkos' lifetime, the device streams, memory, copies and events,
-  and the device side of VOLT::vector. It is the only file outside the loop headers that includes Kokkos.
+  \brief VOLT's compiled part: the configuration, Kokkos' lifetime, memory, copies and events, and the device side
+  of VOLT::vector. It is the only file outside the loop headers that includes Kokkos.
 */
 #include "VOLT/Config.hpp"
 #include "VOLT/Finalize.hpp"
@@ -92,14 +92,7 @@ public:
         this->generation_.fetch_add(1, std::memory_order_release);
     }
 
-    void Load(std::istream &in, const std::string &source)
-    {
-        std::lock_guard<std::mutex> guard(this->lock_);
-        this->environmentLoaded_ = true; // an explicit configuration replaces VOLT_CONFIG
-        this->Parse(in, source);
-        this->generation_.fetch_add(1, std::memory_order_release);
-    }
-
+    //! \brief The largest thread count any feature asks for (0 when none does): the size of Kokkos' host pool
     int MaxThreads()
     {
         std::lock_guard<std::mutex> guard(this->lock_);
@@ -129,23 +122,27 @@ private:
         }
     }
 
+    // A file that cannot be read or parsed throws, at every lookup, so a run never goes on without the execution it
+    // asked for
     void LoadEnvironment()
     {
         if(this->environmentLoaded_)
             return;
-        this->environmentLoaded_ = true;
         const char *path = std::getenv("VOLT_CONFIG");
-        if(path == nullptr or *path == '\0')
-            return;
-        std::ifstream file(path);
-        if(not file)
-            throw std::runtime_error(std::string("VOLT: cannot read VOLT_CONFIG file ") + path);
-        this->Parse(file, path);
+        if(path != nullptr and *path != '\0')
+        {
+            std::ifstream file(path);
+            if(not file)
+                throw std::runtime_error(std::string("VOLT: cannot read VOLT_CONFIG file ") + path);
+            std::unordered_map<std::string, Execution> features = this->features_;
+            Parse(file, path, features);
+            this->features_ = std::move(features);
+        }
+        this->environmentLoaded_ = true;
     }
 
-    // Lines "feature backend threads gpus"; a named file that cannot be parsed throws, so a run never silently
-    // ignores the execution it asked for
-    void Parse(std::istream &in, const std::string &source)
+    // Lines "feature backend threads gpus"
+    static void Parse(std::istream &in, const std::string &source, std::unordered_map<std::string, Execution> &features)
     {
         std::string line;
         for(std::size_t number = 1; std::getline(in, line); ++number)
@@ -159,7 +156,7 @@ private:
                 throw std::runtime_error(source + ":" + std::to_string(number) +
                                          ": expected 'feature backend threads gpus'");
             execution.backend = ParseBackend(backend);
-            this->features_[feature == "default" ? std::string() : feature] = execution;
+            features[feature == "default" ? std::string() : feature] = execution;
         }
     }
 
@@ -205,27 +202,8 @@ void SetExecution(std::string_view feature, Backend backend, int threads, int gp
     Configuration::Instance().Set(feature, Execution{backend, threads, gpus});
 }
 
-void Configure(const std::string &path)
-{
-    std::ifstream file(path);
-    if(not file)
-        throw std::runtime_error("VOLT: cannot read configuration file " + path);
-    Configuration::Instance().Load(file, path);
-}
-
-void ConfigureFromString(const std::string &text)
-{
-    std::istringstream in(text);
-    Configuration::Instance().Load(in, "<string>");
-}
-
-int MaxThreads()
-{
-    return Configuration::Instance().MaxThreads();
-}
-
 // ---------------------------------------------------------------------------------------------------------------
-// Kokkos' lifetime and the streams
+// Kokkos' lifetime
 namespace detail
 {
 namespace
@@ -240,47 +218,11 @@ using PinnedMemory = Kokkos::SharedHostPinnedSpace;
 using PinnedMemory = Kokkos::HostSpace;
 #endif
 
-//! \brief The two streams: Compute is Kokkos' default instance (other Kokkos code stays ordered with VOLT's loops);
-//! Copy is a partition of it (its own stream) where the device has its own memory
-struct Streams
-{
-    DeviceSpace compute;
-    DeviceSpace copy;
-};
-
-Streams *streams = nullptr;
-std::mutex streamsLock;
-
-Streams &GetStreams()
+//! \brief Kokkos' default instance: VOLT's loops and copies, and other Kokkos code, run on it in order
+DeviceSpace Space()
 {
     StartRuntime();
-    std::lock_guard<std::mutex> guard(streamsLock);
-    if(streams == nullptr)
-    {
-        DeviceSpace compute;
-        if constexpr(separateDevice)
-        {
-            auto parts = Kokkos::Experimental::partition_space(compute, 1, 1);
-            streams = new Streams{compute, parts[1]};
-        }
-        else
-        {
-            streams = new Streams{compute, compute};
-        }
-        // The instances must go before Kokkos does
-        Kokkos::push_finalize_hook([] {
-            std::lock_guard<std::mutex> lock(streamsLock);
-            delete streams;
-            streams = nullptr;
-        });
-    }
-    return *streams;
-}
-
-DeviceSpace &Space(Stream stream)
-{
-    Streams &all = GetStreams();
-    return stream == Stream::Compute ? all.compute : all.copy;
+    return DeviceSpace();
 }
 
 bool KokkosAlive()
@@ -335,7 +277,7 @@ private:
             // The host pool is as large as the largest thread count a feature asks for; each rank uses the GPU of
             // its rank on the node
             Kokkos::InitializationSettings settings;
-            const int threads = VOLT::MaxThreads();
+            const int threads = Configuration::Instance().MaxThreads();
             if(threads > 0)
                 settings.set_num_threads(threads);
             settings.set_map_device_id_by("mpi_rank");
@@ -431,8 +373,7 @@ void FreeDevice(void *pointer)
 #ifdef VOLT_WITH_KOKKOS
     if(pointer == nullptr or not KokkosAlive())
         return;
-    Space(Stream::Compute).fence("VOLT::FreeDevice");
-    Space(Stream::Copy).fence("VOLT::FreeDevice");
+    Space().fence("VOLT::FreeDevice");
     Kokkos::kokkos_free<DeviceMemory>(pointer);
 #else
     (void)pointer;
@@ -441,41 +382,41 @@ void FreeDevice(void *pointer)
 
 // ---------------------------------------------------------------------------------------------------------------
 // Copies and events
-void CopyToDevice(void *device, const void *host, std::size_t bytes, Stream stream)
+void CopyToDevice(void *device, const void *host, std::size_t bytes)
 {
     uploads.fetch_add(1, std::memory_order_relaxed);
     uploadBytes.fetch_add(bytes, std::memory_order_relaxed);
     if(Trace())
-        std::fprintf(stderr, "VOLT: upload %zu bytes (%s stream)\n", bytes, stream == Stream::Compute ? "compute" : "copy");
+        std::fprintf(stderr, "VOLT: upload %zu bytes\n", bytes);
 #ifdef VOLT_WITH_KOKKOS
     Kokkos::View<char *, DeviceMemory, Kokkos::MemoryTraits<Kokkos::Unmanaged>> to(static_cast<char *>(device), bytes);
     Kokkos::View<const char *, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>> from(
         static_cast<const char *>(host), bytes);
-    Kokkos::deep_copy(Space(stream), to, from);
+    Kokkos::deep_copy(Space(), to, from);
 #else
     (void)device;
     (void)host;
 #endif
 }
 
-void CopyToHost(void *host, const void *device, std::size_t bytes, Stream stream)
+void CopyToHost(void *host, const void *device, std::size_t bytes)
 {
     downloads.fetch_add(1, std::memory_order_relaxed);
     downloadBytes.fetch_add(bytes, std::memory_order_relaxed);
     if(Trace())
-        std::fprintf(stderr, "VOLT: download %zu bytes (%s stream)\n", bytes, stream == Stream::Compute ? "compute" : "copy");
+        std::fprintf(stderr, "VOLT: download %zu bytes\n", bytes);
 #ifdef VOLT_WITH_KOKKOS
     Kokkos::View<char *, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>> to(static_cast<char *>(host), bytes);
     Kokkos::View<const char *, DeviceMemory, Kokkos::MemoryTraits<Kokkos::Unmanaged>> from(
         static_cast<const char *>(device), bytes);
-    Kokkos::deep_copy(Space(stream), to, from);
+    Kokkos::deep_copy(Space(), to, from);
 #else
     (void)host;
     (void)device;
 #endif
 }
 
-void CopyOnDevice(void *to, const void *from, std::size_t bytes, Stream stream)
+void CopyOnDevice(void *to, const void *from, std::size_t bytes)
 {
     if(Trace())
         std::fprintf(stderr, "VOLT: device copy %zu bytes\n", bytes);
@@ -483,22 +424,20 @@ void CopyOnDevice(void *to, const void *from, std::size_t bytes, Stream stream)
     Kokkos::View<char *, DeviceMemory, Kokkos::MemoryTraits<Kokkos::Unmanaged>> target(static_cast<char *>(to), bytes);
     Kokkos::View<const char *, DeviceMemory, Kokkos::MemoryTraits<Kokkos::Unmanaged>> source(
         static_cast<const char *>(from), bytes);
-    Kokkos::deep_copy(Space(stream), target, source);
+    Kokkos::deep_copy(Space(), target, source);
 #else
     (void)to;
     (void)from;
     (void)bytes;
-    (void)stream;
 #endif
 }
 
-void FenceStream(Stream stream, const char *label)
+void FenceDevice(const char *label)
 {
 #ifdef VOLT_WITH_KOKKOS
     if(KokkosAlive())
-        Space(stream).fence(label != nullptr ? label : "VOLT");
+        Space().fence(label != nullptr ? label : "VOLT");
 #else
-    (void)stream;
     (void)label;
 #endif
 }
@@ -529,30 +468,12 @@ void Check(Status status, const char *what)
 }
 } // namespace
 
-void *RecordEvent(Stream stream)
+void *RecordEvent()
 {
     NativeEvent event;
     Check(VOLT_GPU(EventCreateWithFlags)(&event, VOLT_GPU(EventDisableTiming)), "event create");
-    Check(VOLT_GPU(EventRecord)(event, VOLT_GPU_STREAM(Space(stream))), "event record");
+    Check(VOLT_GPU(EventRecord)(event, VOLT_GPU_STREAM(Space())), "event record");
     return static_cast<void *>(event);
-}
-
-void StreamWaitEvent(Stream stream, void *event)
-{
-    if(event != nullptr)
-        Check(VOLT_GPU(StreamWaitEvent)(VOLT_GPU_STREAM(Space(stream)), static_cast<NativeEvent>(event), 0),
-              "stream wait");
-}
-
-bool EventReady(void *event)
-{
-    if(event == nullptr)
-        return true;
-    const auto status = VOLT_GPU(EventQuery)(static_cast<NativeEvent>(event));
-    if(status == VOLT_GPU(ErrorNotReady))
-        return false;
-    Check(status, "event query");
-    return true;
 }
 
 void WaitEvent(void *event)
@@ -570,30 +491,16 @@ void DestroyEvent(void *event)
 #undef VOLT_GPU_STREAM
 #else
 // No device streams: the work is done when the call returns, so every event is complete
-void *RecordEvent(Stream stream)
+void *RecordEvent()
 {
 #ifdef VOLT_WITH_KOKKOS
-    Space(stream).fence("VOLT::RecordEvent");
-#else
-    (void)stream;
+    Space().fence("VOLT::RecordEvent");
 #endif
     return nullptr;
 }
-void StreamWaitEvent(Stream, void *) {}
-bool EventReady(void *) { return true; }
 void WaitEvent(void *) {}
 void DestroyEvent(void *) {}
 #endif
-
-void *ExecutionSpace(Stream stream)
-{
-#ifdef VOLT_WITH_KOKKOS
-    return &Space(stream);
-#else
-    (void)stream;
-    return nullptr;
-#endif
-}
 
 void PushRegion(const char *name)
 {
@@ -656,8 +563,8 @@ void DeviceCopy::ForHost(State &state, void *host, std::size_t bytes, bool write
     this->WaitBusyLocked(state);
     if((state.load(std::memory_order_relaxed) & HostStale) and bytes > 0)
     {
-        CopyToHost(host, this->device, bytes, Stream::Compute);
-        FenceStream(Stream::Compute, "VOLT::vector to host");
+        CopyToHost(host, this->device, bytes);
+        FenceDevice("VOLT::vector to host");
     }
     SetBits(state, 0, HostStale | Undefined | (write ? DeviceCurrent : 0));
 }
@@ -706,7 +613,7 @@ void DeviceCopy::Grow(std::size_t keptBytes, std::size_t bytes)
         return;
     const std::size_t capacity = bytes + bytes / 8;
     void *fresh = AllocateDevice(capacity);
-    CopyOnDevice(fresh, this->device, keptBytes, Stream::Compute); // after the loops that wrote them
+    CopyOnDevice(fresh, this->device, keptBytes); // after the loops that wrote them
     FreeDevice(this->device); // waits for the copy
     this->device = fresh;
     this->deviceBytes = capacity;
@@ -720,10 +627,10 @@ void *DeviceCopy::ForDevice(State &state, const void *host, std::size_t bytes, U
     if(use != Use::Replace and not(current & (DeviceCurrent | Undefined)))
     {
         this->WaitBusyLocked(state);
-        CopyToDevice(this->device, host, bytes, Stream::Compute);
+        CopyToDevice(this->device, host, bytes);
         if(pinned) // the copy reads the host's elements after this returns: host writes wait for it
         {
-            this->busyEvent = RecordEvent(Stream::Compute);
+            this->busyEvent = RecordEvent();
             SetBits(state, this->busyEvent != nullptr ? HostBusy : 0, 0);
         }
     }
@@ -731,37 +638,18 @@ void *DeviceCopy::ForDevice(State &state, const void *host, std::size_t bytes, U
     return this->device;
 }
 
-Event DeviceCopy::CopyRangeToHost(State &state, void *host, std::size_t offset, std::size_t bytes)
+void DeviceCopy::CopyPrefixToHost(State &state, void *host, std::size_t bytes)
 {
     std::lock_guard<std::mutex> guard(this->lock);
-    if(not(state.load(std::memory_order_relaxed) & HostStale) or this->device == nullptr)
-        return Event();
-    // After the loops queued so far (they write what is copied); later loops overlap it
-    void *loops = RecordEvent(Stream::Compute);
-    StreamWaitEvent(Stream::Copy, loops);
-    DestroyEvent(loops);
-    CopyToHost(static_cast<char *>(host) + offset, static_cast<const char *>(this->device) + offset, bytes,
-               Stream::Copy);
-    // The copy stream is in order, so this event also covers earlier copies of the host's elements
-    DestroyEvent(this->busyEvent);
-    this->busyEvent = RecordEvent(Stream::Copy);
-    SetBits(state, this->busyEvent != nullptr ? HostBusy : 0, HostStale);
-    return Event::Record(Stream::Copy);
-}
-
-Event DeviceCopy::CopyRangeToDevice(State &state, const void *host, std::size_t offset, std::size_t bytes,
-                                    std::size_t totalBytes)
-{
-    std::lock_guard<std::mutex> guard(this->lock);
-    this->EnsureDeviceLocked(state, totalBytes);
-    CopyToDevice(static_cast<char *>(this->device) + offset, static_cast<const char *>(host) + offset, bytes,
-                 Stream::Copy);
-    void *copied = RecordEvent(Stream::Copy);
-    StreamWaitEvent(Stream::Compute, copied); // loops queued from now on see the elements
-    DestroyEvent(this->busyEvent);
-    this->busyEvent = copied;
-    SetBits(state, DeviceCurrent | (this->busyEvent != nullptr ? HostBusy : 0), Undefined);
-    return Event::Record(Stream::Copy);
+    this->WaitBusyLocked(state);
+    if(not(state.load(std::memory_order_relaxed) & HostStale))
+        return;
+    if(bytes > 0)
+    {
+        CopyToHost(host, this->device, bytes);
+        FenceDevice("VOLT::vector prefix to host");
+    }
+    SetBits(state, 0, HostStale);
 }
 } // namespace detail
 

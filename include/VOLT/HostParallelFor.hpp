@@ -35,8 +35,8 @@ enum class Sched
     Dynamic
 };
 
-/*! \brief The index of the host thread that runs the calling loop item, in [0, MaxThreads()): 0 outside a parallel
-  loop, in a serial loop and on the device. For work kept per thread (with the device's items, use atomics). */
+/*! \brief The index of the host thread that runs the calling loop item, below its loop's thread count: 0 outside a
+  parallel loop, in a serial loop and on the device. For work kept per thread (with the device's items, use atomics). */
 VOLT_INLINE_FUNCTION int ThreadIndex()
 {
 #if defined(_OPENMP) && !defined(VOLT_DEVICE_CODE)

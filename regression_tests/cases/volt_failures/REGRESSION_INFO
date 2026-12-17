@@ -1,4 +1,3 @@
-# A stage's failure sink reports the lowest failing item on every backend; a serial loop stops at it;
 # HostParallelFor rethrows the exception of its lowest failing item
 TAGS="serial"
 CATEGORY="code_correctness"

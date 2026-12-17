@@ -1,4 +1,4 @@
-# Features read from VOLT_CONFIG, from Configure and from SetExecution; the default feature; invalid files
+# Features read from VOLT_CONFIG (a missing or malformed file throws at every lookup) and from SetExecution; the default feature
 TAGS="serial"
 CATEGORY="code_correctness"
 CHECK_FUNCTION="check_volt_case"

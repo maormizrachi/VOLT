@@ -5,19 +5,17 @@
 #ifndef VOLT_MACROS_HPP
 #define VOLT_MACROS_HPP
 
+//! \brief A function that loops call: it runs on the host and on the device
 #if defined(__CUDACC__) || defined(__HIPCC__)
-#define VOLT_FUNCTION __host__ __device__
 #define VOLT_INLINE_FUNCTION __host__ __device__ inline
 #else
-#define VOLT_FUNCTION
 #define VOLT_INLINE_FUNCTION inline
 #endif
 
 /*! \brief The lambda of a loop that may run on the device: stage.For(n, VOLT_LAMBDA(std::size_t i) { ... }).
-  It captures by value: the spans that stage.Read and stage.Write gave (VOLT::Span is a pointer and a size; never
-  the vectors themselves) and plain values. In a member
-  function, copy the members the loop uses to locals first; on nvcc, the function must be public, and the lambda
-  must not use `this`.
+  It captures by value: the pointers that stage.Read, Write and Overwrite gave (never the vectors themselves) and
+  plain values. In a member function, copy the members the loop uses to locals first; on nvcc, the function must be
+  public, and the lambda must not use `this`.
 */
 #if defined(__CUDACC__) || defined(__HIPCC__)
 #define VOLT_LAMBDA(...) [=] __host__ __device__(__VA_ARGS__)

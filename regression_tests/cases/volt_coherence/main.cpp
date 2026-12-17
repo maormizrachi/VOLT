@@ -113,6 +113,27 @@ int main()
                                                           grown[n - 1] == double(n - 1) and grown[3 * n - 1] == double(n));
     }
 
+    // Overwrite uploads nothing, even of elements the host defined; CopyPrefixToHost brings back only its prefix
+    {
+        VOLT::SetExecution("test", VOLT::Backend::Device);
+        const bool copies = separate and VOLT::HasKokkos();
+        const std::size_t count = 1000;
+        VOLT::vector<double> buffer(n, -1.0);
+        const auto start = VOLT::detail::Copies();
+        {
+            VOLT::Stage stage("test");
+            double *out = stage.Overwrite(buffer);
+            stage.For(count, VOLT_LAMBDA(std::size_t i) { out[i] = static_cast<double>(i); });
+        }
+        buffer.CopyPrefixToHost(count);
+        const VOLT::vector<double> &read = buffer;
+        const bool right = read[0] == 0.0 and read[count - 1] == double(count - 1);
+        const auto counts = Since(start);
+        report.Check("overwrite_uploads_nothing_prefix_comes_back",
+                     right and counts.uploads == 0 and counts.downloads == (copies ? 1u : 0u) and
+                         counts.downloadBytes == (copies ? count * sizeof(double) : 0u));
+    }
+
     // Host threads index a vector a device loop wrote: it comes back once, and every thread sees its elements
     {
         VOLT::SetExecution("test", VOLT::Backend::Device);

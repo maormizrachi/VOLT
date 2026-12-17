@@ -11,9 +11,9 @@ public:
     void Step(double dt)
     {
         VOLT::Stage stage("example.heater");
-        auto temperature = stage.Write(this->temperature_);
+        double *temperature = stage.Write(this->temperature_);
         const double increase = this->rate_ * dt;
-        stage.For(temperature.size(), VOLT_LAMBDA(std::size_t i) { temperature[i] += increase; });
+        stage.For(this->temperature_.size(), VOLT_LAMBDA(std::size_t i) { temperature[i] += increase; });
     }
 
     double Temperature(std::size_t i) const { return this->temperature_[i]; }

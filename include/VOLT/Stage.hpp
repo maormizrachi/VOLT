@@ -1,24 +1,23 @@
 /*! \file Stage.hpp
   \brief Loops that run serially, on the host's threads or on the device, as their feature is configured
-  (Config.hpp). A stage is one feature's loops in a row; it checks out each vector a loop uses, in one of two ways:
+  (Config.hpp). A stage is one feature's loops in a row; it checks out each vector a loop uses, in one of three ways:
 
     VOLT::Stage stage("solver.fluxes");
-    auto density = stage.Read(cells.density);  // Span<const double>: the loop reads it
-    auto flux = stage.Write(faces.flux);       // Span<double>: the loop reads and writes it
-    const double dt = this->dt_;               // members go to locals first
-    stage.For(faces.size(), VOLT_LAMBDA(std::size_t f) { flux[f] = dt * density[f]; });
+    const double *density = stage.Read(cells.density); // the loop reads it
+    double *flux = stage.Write(faces.flux);              // the loop reads and writes it
+    double *rate = stage.Overwrite(faces.rate);          // the loop writes it anew: its old elements are dropped
+    const double dt = this->dt_;                         // members go to locals first
+    stage.For(faces.size(), VOLT_LAMBDA(std::size_t f) { flux[f] = dt * density[f]; rate[f] = flux[f] / dt; });
 
-  Read gives the elements where the stage runs (uploading them only if the device's copy is stale); Write also
-  marks the host's copy stale. Undefined elements are never uploaded (see Vector.hpp): a buffer the loop fills
-  anew is reused with clear() and resize(n, VOLT::uninitialized) before the stage. The spans stay valid while the
-  vectors are not touched on the host or resized. On the device, loops are queued on one stream and run in order,
-  and the host goes on; host access to a vector a loop wrote waits for it (and brings the elements back), and so
-  do reductions and Check.
+  Each gives a pointer to the elements where the stage runs. Read uploads them only if the device's copy is stale;
+  Write also marks the host's copy stale; Overwrite moves nothing (the loop must write every element that is read
+  later). The pointers stay valid while the vectors are not touched on the host or resized. On the device, loops
+  are queued on one stream and run in order, and the host goes on; host access to a vector a loop wrote waits for
+  it (and brings the elements back), and so do reductions.
 
-  A loop body must compile for the device: VOLT_FUNCTION functions, no allocation, virtual calls, I/O or throw. To
-  report a failure, it records it in stage.Failures(); stage.Check() then throws VOLT::LoopError for the lowest
-  failing item. Reductions and prefix sums are deterministic on the host: fixed blocks joined in order, so the
-  result does not depend on the number of threads.
+  A loop body must compile for the device: VOLT_INLINE_FUNCTION functions, no allocation, virtual calls, I/O or
+  throw. Reductions and prefix sums are deterministic on the host: fixed blocks joined in order, so the result does
+  not depend on the number of threads.
 
   A stage started inside a parallel loop (a loop per thread subdomain, say) runs serially on its thread.
 */
@@ -37,11 +36,9 @@
 #include <vector>
 #include "VOLT/Atomic.hpp"
 #include "VOLT/Config.hpp"
-#include "VOLT/Event.hpp"
 #include "VOLT/HostParallelFor.hpp"
 #include "VOLT/Macros.hpp"
 #include "VOLT/Math.hpp"
-#include "VOLT/Span.hpp"
 #include "VOLT/Vector.hpp"
 #include "VOLT/detail/Runtime.hpp"
 #ifdef VOLT_WITH_KOKKOS
@@ -50,22 +47,12 @@
 
 namespace VOLT
 {
-//! \brief A value and the item it came from (MinLoc, MaxLoc)
+//! \brief A value and the item it came from (MaxLoc)
 template<typename T, typename Index = std::size_t>
 struct ValueLocation
 {
     T value;
     Index index;
-
-    //! \brief Keeps (other, otherIndex) if other is smaller, or equal with a lower index
-    VOLT_INLINE_FUNCTION void KeepMin(T other, Index otherIndex)
-    {
-        if(other < this->value or (not(this->value < other) and otherIndex < this->index))
-        {
-            this->value = other;
-            this->index = otherIndex;
-        }
-    }
 
     //! \brief Keeps (other, otherIndex) if other is larger, or equal with a lower index
     VOLT_INLINE_FUNCTION void KeepMax(T other, Index otherIndex)
@@ -78,53 +65,12 @@ struct ValueLocation
     }
 };
 
-//! \brief Thrown by Stage::Check after a loop recorded a failure: the failure of the lowest item
-class LoopError : public std::runtime_error
-{
-public:
-    LoopError(unsigned code, std::size_t index, const std::string &stage) :
-        std::runtime_error("VOLT: stage " + stage + " failed with code " + std::to_string(code) + " at item " +
-                           std::to_string(index)),
-        code_(code), index_(index)
-    {
-    }
-
-    //! \brief The code the loop recorded
-    unsigned code() const { return this->code_; }
-    //! \brief The item that failed (the lowest one that did)
-    std::size_t index() const { return this->index_; }
-
-private:
-    unsigned code_;
-    std::size_t index_;
-};
-
-inline namespace VOLT_ABI_NAMESPACE
-{
-//! \brief Where a loop records failures: fail(i, code) (code below 65536); the lowest item's failure is kept
-class FailureSink
-{
-public:
-    FailureSink() = default;
-    explicit FailureSink(std::uint64_t *cell) : cell_(cell) {}
-
-    VOLT_INLINE_FUNCTION void operator()(std::size_t item, unsigned code) const
-    {
-        AtomicFetchMin(this->cell_, (static_cast<std::uint64_t>(item) << 16) | (code & 0xFFFFu));
-    }
-
-private:
-    std::uint64_t *cell_ = nullptr;
-};
-
-} // inline namespace VOLT_ABI_NAMESPACE
 namespace detail
 {
 inline namespace VOLT_ABI_NAMESPACE
 {
 //! \brief The size of the fixed blocks of host reductions and prefix sums
 inline constexpr std::size_t hostBlock = 4096;
-inline constexpr std::uint64_t noFailure = ~std::uint64_t(0);
 
 // Reducers: the identity, joining two partial results, and adding item i (body(i) is its value)
 template<typename T>
@@ -135,36 +81,6 @@ struct SumReducer
     VOLT_INLINE_FUNCTION static void Join(T &into, const T &value) { into += value; }
     template<typename Body>
     VOLT_INLINE_FUNCTION static void Add(T &into, const Body &body, std::size_t i) { into += body(i); }
-};
-
-template<typename T>
-struct MinReducer
-{
-    using value_type = T;
-    VOLT_INLINE_FUNCTION static T Identity() { return Largest<T>(); }
-    VOLT_INLINE_FUNCTION static void Join(T &into, const T &value) { into = Min(into, value); }
-    template<typename Body>
-    VOLT_INLINE_FUNCTION static void Add(T &into, const Body &body, std::size_t i) { into = Min(into, T(body(i))); }
-};
-
-template<typename T>
-struct MaxReducer
-{
-    using value_type = T;
-    VOLT_INLINE_FUNCTION static T Identity() { return Lowest<T>(); }
-    VOLT_INLINE_FUNCTION static void Join(T &into, const T &value) { into = Max(into, value); }
-    template<typename Body>
-    VOLT_INLINE_FUNCTION static void Add(T &into, const Body &body, std::size_t i) { into = Max(into, T(body(i))); }
-};
-
-template<typename T>
-struct MinLocReducer
-{
-    using value_type = ValueLocation<T>;
-    VOLT_INLINE_FUNCTION static value_type Identity() { return value_type{Largest<T>(), Largest<std::size_t>()}; }
-    VOLT_INLINE_FUNCTION static void Join(value_type &into, const value_type &value) { into.KeepMin(value.value, value.index); }
-    template<typename Body>
-    VOLT_INLINE_FUNCTION static void Add(value_type &into, const Body &body, std::size_t i) { into.KeepMin(body(i), i); }
 };
 
 template<typename T>
@@ -181,7 +97,7 @@ struct MaxLocReducer
 template<typename T>
 struct FillBody
 {
-    Span<T> values;
+    T *values;
     T value;
     VOLT_INLINE_FUNCTION void operator()(std::size_t i) const { this->values[i] = this->value; }
 };
@@ -206,12 +122,8 @@ struct HostBlockReduce
 };
 
 #ifdef VOLT_WITH_KOKKOS
+//! \brief A loop on the device: on Kokkos' default instance, so other Kokkos code stays ordered with VOLT's loops
 using DevicePolicy = Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace, Kokkos::IndexType<std::size_t>>;
-
-inline Kokkos::DefaultExecutionSpace &ComputeSpace()
-{
-    return *static_cast<Kokkos::DefaultExecutionSpace *>(ExecutionSpace(Stream::Compute));
-}
 
 template<typename Reducer, typename Body>
 struct DeviceReduce
@@ -227,7 +139,7 @@ struct DeviceReduce
 template<typename T>
 struct DeviceScan
 {
-    Span<T> values;
+    T *values;
 
     KOKKOS_FUNCTION void operator()(const std::size_t i, T &partial, const bool final) const
     {
@@ -269,43 +181,26 @@ public:
     int Threads() const { return this->execution_.backend == Backend::OpenMP ? this->execution_.threads : 1; }
     const std::string &Label() const { return this->label_; }
 
-    //! \brief The elements of `values` where the stage runs, for reading
+    //! \brief The elements of `values` where the stage runs, for reading (nullptr when empty)
     template<typename T>
-    Span<const T> Read(const vector<T> &values)
+    const T *Read(const vector<T> &values)
     {
         return detail::VectorAccess::ForLoop(values, this->OnDevice(), detail::Use::Read);
     }
 
     //! \brief The elements of `values` where the stage runs, for reading and writing
     template<typename T>
-    Span<T> Write(vector<T> &values)
+    T *Write(vector<T> &values)
     {
         return detail::VectorAccess::ForLoop(values, this->OnDevice(), detail::Use::Write);
     }
 
-    //! \brief Where the loops record failures (see FailureSink); Check() throws the lowest
-    FailureSink Failures()
+    /*! \brief The elements of `values` where the stage runs, for a loop that writes them anew: the old elements are
+      dropped, not moved (the size stays). Every element read afterwards must be written first. */
+    template<typename T>
+    T *Overwrite(vector<T> &values)
     {
-        if(this->failure_.empty())
-        {
-            this->failure_.assign(1, detail::noFailure);
-            this->failureSink_ = FailureSink(this->Write(this->failure_).data());
-        }
-        return this->failureSink_;
-    }
-
-    //! \brief Waits for the loops; throws VOLT::LoopError if one recorded a failure
-    void Check()
-    {
-        if(this->failure_.empty())
-        {
-            this->Fence();
-            return;
-        }
-        const std::uint64_t failure = std::as_const(this->failure_)[0];
-        if(failure != detail::noFailure)
-            throw LoopError(static_cast<unsigned>(failure & 0xFFFFu), static_cast<std::size_t>(failure >> 16),
-                            this->label_);
+        return detail::VectorAccess::ForLoop(values, this->OnDevice(), detail::Use::Replace);
     }
 
     //! \brief Runs body(i) for i in [0, n); on the device it is queued and the host goes on (see Sched)
@@ -317,27 +212,18 @@ public:
 #ifdef VOLT_WITH_KOKKOS
         if(this->OnDevice())
         {
-            Kokkos::parallel_for(this->label_, detail::DevicePolicy(detail::ComputeSpace(), 0, n), body);
+            Kokkos::parallel_for(this->label_, detail::DevicePolicy(0, n), body);
             return;
         }
 #endif
         detail::RunHost(this->execution_, n, body, sched);
     }
 
-    //! \brief For, and the event of its completion (complete at once on the host)
-    template<typename Body>
-    Event ForAsync(std::size_t n, const Body &body, Sched sched = Sched::Static)
-    {
-        this->For(n, body, sched);
-        return this->OnDevice() ? Event::Record(detail::Stream::Compute) : Event();
-    }
-
     //! \brief Sets every element of `values` to `value` where the stage runs (the old elements are not copied there)
     template<typename T>
     void Fill(vector<T> &values, const T &value)
     {
-        const Span<T> elements = detail::VectorAccess::ForLoop(values, this->OnDevice(), detail::Use::Replace);
-        this->For(elements.size(), detail::FillBody<T>{elements, value});
+        this->For(values.size(), detail::FillBody<T>{this->Overwrite(values), value});
     }
 
     //! \brief The sum of body(i) over [0, n)
@@ -345,27 +231,6 @@ public:
     T Sum(std::size_t n, const Body &body)
     {
         return this->Reduce<detail::SumReducer<T>>(n, body);
-    }
-
-    //! \brief The smallest body(i) over [0, n) (Largest<T>() when n is 0)
-    template<typename T, typename Body>
-    T Min(std::size_t n, const Body &body)
-    {
-        return this->Reduce<detail::MinReducer<T>>(n, body);
-    }
-
-    //! \brief The largest body(i) over [0, n) (Lowest<T>() when n is 0)
-    template<typename T, typename Body>
-    T Max(std::size_t n, const Body &body)
-    {
-        return this->Reduce<detail::MaxReducer<T>>(n, body);
-    }
-
-    //! \brief The smallest body(i) and its item (the lowest such item)
-    template<typename T, typename Body>
-    ValueLocation<T> MinLoc(std::size_t n, const Body &body)
-    {
-        return this->Reduce<detail::MinLocReducer<T>>(n, body);
     }
 
     //! \brief The largest body(i) and its item (the lowest such item)
@@ -384,13 +249,12 @@ public:
         const std::size_t n = std::min(count, values.size());
         if(n == 0)
             return T();
-        const Span<T> data = this->Write(values);
+        T *data = this->Write(values);
 #ifdef VOLT_WITH_KOKKOS
         if(this->OnDevice())
         {
             T total = T();
-            Kokkos::parallel_scan(this->label_, detail::DevicePolicy(detail::ComputeSpace(), 0, n),
-                                  detail::DeviceScan<T>{data}, total);
+            Kokkos::parallel_scan(this->label_, detail::DevicePolicy(0, n), detail::DeviceScan<T>{data}, total);
             return total;
         }
 #endif
@@ -427,7 +291,7 @@ public:
     void Fence()
     {
         if(this->OnDevice())
-            detail::FenceStream(detail::Stream::Compute, this->label_.c_str());
+            detail::FenceDevice(this->label_.c_str());
     }
 
 private:
@@ -441,7 +305,7 @@ private:
 #ifdef VOLT_WITH_KOKKOS
         if(this->OnDevice())
         {
-            Kokkos::parallel_reduce(this->label_, detail::DevicePolicy(detail::ComputeSpace(), 0, n),
+            Kokkos::parallel_reduce(this->label_, detail::DevicePolicy(0, n),
                                     detail::DeviceReduce<Reducer, Body>{body}, result);
             return result;
         }
@@ -456,8 +320,6 @@ private:
 
     Execution execution_;
     std::string label_;
-    vector<std::uint64_t> failure_;
-    FailureSink failureSink_;
 };
 } // inline namespace VOLT_ABI_NAMESPACE
 } // namespace VOLT

@@ -1,4 +1,4 @@
-// Reductions: a sum, and the smallest value with its item (deterministic on the host for any thread count)
+// Reductions: a sum, and the largest value with its item (deterministic on the host for any thread count)
 #include <cstdio>
 #include "VOLT/VOLT.hpp"
 
@@ -12,7 +12,7 @@ int main()
     VOLT::Stage stage("example.reduce");
     auto v = stage.Read(values);
     const double sum = stage.Sum<double>(n, VOLT_LAMBDA(std::size_t i) { return v[i]; });
-    const VOLT::ValueLocation<double> low = stage.MinLoc<double>(n, VOLT_LAMBDA(std::size_t i) { return v[i]; });
-    std::printf("sum %.15g, minimum %g at %zu\n", sum, low.value, low.index);
+    const VOLT::ValueLocation<double> high = stage.MaxLoc<double>(n, VOLT_LAMBDA(std::size_t i) { return v[i]; });
+    std::printf("sum %.15g, maximum %g at %zu\n", sum, high.value, high.index);
     return 0;
 }

@@ -1,7 +1,7 @@
 /*! \file Config.hpp
   \brief Where each feature's loops run. A feature is a plain string ("solver.fluxes"); the empty string is the
-  default feature. The choice comes, in this order, from SetExecution/Configure calls, from the file named by the
-  VOLT_CONFIG environment variable, or from the built-in default (OpenMP when VOLT has it, Serial otherwise; with
+  default feature. The choice comes, in this order, from SetExecution calls, from the file named by the VOLT_CONFIG
+  environment variable, or from the built-in default (OpenMP when VOLT has it, Serial otherwise; with
   OMP_NUM_THREADS threads, one thread when it is not set). Names form a hierarchy at their dots: a feature that is
   not configured runs as its nearest configured parent ("solver.fluxes.hllc" as "solver.fluxes", then "solver", then
   the default feature).
@@ -53,15 +53,6 @@ Execution GetExecution(std::string_view feature = {});
 //! \brief Sets how `feature` runs ("" is the default feature). The backend may change at any time; with Kokkos,
 //! the host thread pool keeps the size it started with.
 void SetExecution(std::string_view feature, Backend backend, int threads = 0, int gpus = 0);
-
-//! \brief Reads a configuration file (see the file's description); it replaces VOLT_CONFIG
-void Configure(const std::string &path);
-
-//! \brief Reads a configuration from text in the file's format
-void ConfigureFromString(const std::string &text);
-
-//! \brief The largest thread count any feature asks for (0 when none does)
-int MaxThreads();
 } // namespace VOLT
 
 #endif // VOLT_CONFIG_HPP

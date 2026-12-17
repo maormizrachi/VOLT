@@ -4,7 +4,7 @@
 
   This header is for files that run loops (VOLT::Stage); with Kokkos it includes Kokkos, so such files are compiled
   by Kokkos' compiler and link VOLT::volt. Files that only hold vectors and run host loops include VOLT/Host.hpp and
-  link VOLT::volt_host: they never see Kokkos. The macros are VOLT_FUNCTION, VOLT_INLINE_FUNCTION and VOLT_LAMBDA.
+  link VOLT::volt_host: they never see Kokkos. The macros are VOLT_INLINE_FUNCTION and VOLT_LAMBDA.
   See README.md.
 */
 #ifndef VOLT_VOLT_HPP

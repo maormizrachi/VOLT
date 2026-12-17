@@ -1,13 +1,13 @@
 // Features: each part of a program runs where its feature is configured, here in code (VOLT_CONFIG names a file
-// in the same format: "feature backend threads gpus" lines)
+// that does the same: "feature backend threads gpus" lines)
 #include <cstdio>
 #include "VOLT/VOLT.hpp"
 
 int main()
 {
-    VOLT::ConfigureFromString("default         serial 1 0\n"
-                              "example.fluxes  openmp 4 0\n"
-                              "example.photons gpu    0 1\n");
+    VOLT::SetExecution("", VOLT::Backend::Serial, 1);
+    VOLT::SetExecution("example.fluxes", VOLT::Backend::OpenMP, 4);
+    VOLT::SetExecution("example.photons", VOLT::Backend::Device, 0, 1);
     for(const char *feature : {"example.fluxes", "example.photons", "example.other"})
     {
         VOLT::Stage stage(feature);

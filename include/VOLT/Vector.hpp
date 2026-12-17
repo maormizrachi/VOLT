@@ -1,12 +1,13 @@
 /*! \file Vector.hpp
   \brief VOLT::vector: an array that follows the loops to where they run. Two rules are the whole model:
    - The host uses it exactly like a std::vector: v[i], range-for, data(), resize, push_back.
-   - A stage loop gets it from its VOLT::Stage: stage.Read(v) to read it, stage.Write(v) to read and write it, and
-     uses the VOLT::Span it returns inside stage.For.
+   - A stage loop gets it from its VOLT::Stage: stage.Read(v) to read it, stage.Write(v) to read and write it,
+     stage.Overwrite(v) to write it anew, and uses the pointer it returns inside stage.For.
 
   Where the device has its own memory (CUDA, HIP), the vector keeps a second copy there and remembers which copies
   are current, and moves the elements only when needed:
-   - Read uploads the elements if the device's copy is stale; Write also marks the host's copy stale.
+   - Read uploads the elements if the device's copy is stale; Write also marks the host's copy stale; Overwrite
+     uploads nothing and marks the host's copy stale.
    - Host access brings the elements back first if a loop wrote them. Access through a const vector reads; any
      other access (non-const operator[], data(), begin(), resize, push_back) writes, and marks the device's copy
      stale: take a const reference for a loop that only reads. Each access checks one byte (the vector's state),
@@ -25,9 +26,8 @@
   new elements, as std::vector does; vector(n, VOLT::uninitialized) and resize(n, VOLT::uninitialized) leave them
   as they are (the threads of the first loop that writes them then place their pages: NUMA first touch).
 
-  Range copies (CopyToHostAsync, CopyToDeviceAsync) move elements [first, first + count) on a second stream, so they
-  overlap the loops; they are for message buffers, whose other elements do not matter: the copy makes its
-  destination's copy current for the whole vector. Use Memory::Pinned for them, or they block.
+  CopyPrefixToHost(count) brings back only the first count elements of a buffer a loop filled that far (a count it
+  wrote, outgoing particles): see the function.
 */
 #ifndef VOLT_VECTOR_HPP
 #define VOLT_VECTOR_HPP
@@ -47,8 +47,6 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include "VOLT/Event.hpp"
-#include "VOLT/Span.hpp"
 #include "VOLT/detail/Runtime.hpp"
 
 namespace VOLT
@@ -57,7 +55,7 @@ namespace VOLT
 enum class Memory : unsigned char
 {
     Default, //!< aligned host memory
-    Pinned   //!< page-locked host memory, for range copies that overlap the loops
+    Pinned   //!< page-locked host memory: faster copies to and from the device
 };
 
 //! \brief Tag: new elements are left uninitialized
@@ -82,7 +80,7 @@ using State = std::atomic<unsigned char>;
 enum StateBit : unsigned char
 {
     HostStale = 1,     //!< a loop on the device wrote the elements since the host's copy was current
-    HostBusy = 2,      //!< a queued copy still uses the host's elements (DeviceCopy::busyEvent)
+    HostBusy = 2,      //!< a queued upload still reads the host's elements (DeviceCopy::busyEvent)
     DeviceCurrent = 4, //!< the device's copy is current
     Undefined = 8      //!< the elements are undefined: nothing to upload
 };
@@ -121,9 +119,8 @@ struct DeviceCopy
     //! \brief Room for `bytes` on the device, keeping the first `keptBytes` (copied on the device; the state stays)
     void Grow(std::size_t keptBytes, std::size_t bytes);
 
-    Event CopyRangeToHost(State &state, void *host, std::size_t offset, std::size_t bytes);
-    Event CopyRangeToDevice(State &state, const void *host, std::size_t offset, std::size_t bytes,
-                            std::size_t totalBytes);
+    //! \brief Brings the first `bytes` back if the host's copy is stale; the host's copy becomes current
+    void CopyPrefixToHost(State &state, void *host, std::size_t bytes);
 
 private:
     void WaitBusyLocked(State &state);
@@ -138,7 +135,7 @@ class vector
 {
     static_assert(std::is_trivially_copyable_v<T>, "VOLT::vector: the elements must be trivially copyable");
     static_assert(not std::is_const_v<T> and not std::is_volatile_v<T>,
-                  "VOLT::vector<const T>: a loop reads a vector through Stage::Read, which gives a Span<const T>");
+                  "VOLT::vector<const T>: a loop reads a vector through Stage::Read, which gives a const T *");
 
 public:
     using value_type = T;
@@ -386,29 +383,18 @@ public:
     //! \brief A std::vector copy of the elements
     std::vector<T> to_std() const { return std::vector<T>(this->begin(), this->end()); }
 
-    /*! \brief Copies elements [first, first + count) from the device to the host on the copy stream, after the
-      loops queued so far; the host's copy becomes current (see the file's description). Host access waits for it. */
-    Event CopyToHostAsync(std::size_t first, std::size_t count)
+    /*! \brief Brings elements [0, count) back from the device (after the loops queued so far) and counts the host's
+      copy as current for the whole vector: for a buffer a loop filled only that far, whose later elements nobody
+      uses on either side (they keep what the host had, and a later upload sends them). Any other vector comes back
+      whole at its first host access. */
+    void CopyPrefixToHost(std::size_t count)
     {
-        this->CheckRange(first, count);
+        if(count > this->size_)
+            throw std::out_of_range("VOLT::vector::CopyPrefixToHost: " + std::to_string(count) + " elements of " +
+                                    std::to_string(this->size_));
         if constexpr(VOLT_SEPARATE_DEVICE)
-            if(count > 0 and this->device_)
-                return this->device_->CopyRangeToHost(this->state_, this->data_, first * sizeof(T),
-                                                      count * sizeof(T));
-        return Event();
-    }
-
-    /*! \brief Copies elements [first, first + count) from the host to the device on the copy stream; loops queued
-      afterwards wait for it, and the device's copy becomes current (see the file's description). It does not wait
-      for loops queued before: they must not use these elements (double-buffer the messages). */
-    Event CopyToDeviceAsync(std::size_t first, std::size_t count)
-    {
-        this->CheckRange(first, count);
-        if constexpr(VOLT_SEPARATE_DEVICE)
-            if(count > 0 and this->device_)
-                return this->device_->CopyRangeToDevice(this->state_, this->data_, first * sizeof(T),
-                                                        count * sizeof(T), this->size_ * sizeof(T));
-        return Event();
+            if(this->device_)
+                this->device_->CopyPrefixToHost(this->state_, this->data_, count * sizeof(T));
     }
 
 private:
@@ -460,12 +446,6 @@ private:
             throw std::out_of_range("VOLT::vector::at: index " + std::to_string(i) + " >= size " +
                                     std::to_string(this->size_));
         return i;
-    }
-
-    void CheckRange(std::size_t first, std::size_t count) const
-    {
-        if(first > this->size_ or count > this->size_ - first)
-            throw std::out_of_range("VOLT::vector: range copy outside the vector");
     }
 
     /*! \brief Resizes to count, keeping the elements (new ones uninitialized); returns the old size. `written`: the
@@ -572,18 +552,16 @@ namespace detail
 struct VectorAccess
 {
     template<typename T>
-    static Span<T> ForLoop(const vector<T> &values, bool onDevice, Use use)
+    static T *ForLoop(const vector<T> &values, bool onDevice, Use use)
     {
-        vector<T> &v = const_cast<vector<T> &>(values); // Read never writes through the span
+        vector<T> &v = const_cast<vector<T> &>(values); // Read gives a const T *
         if(v.size_ == 0)
-            return Span<T>();
+            return nullptr;
         if constexpr(VOLT_SEPARATE_DEVICE)
         {
             DeviceCopy *device = v.Device();
             if(onDevice)
-                return Span<T>(static_cast<T *>(device->ForDevice(v.state_, v.data_, v.size_ * sizeof(T), use,
-                                                                  v.Pinned())),
-                               v.size_);
+                return static_cast<T *>(device->ForDevice(v.state_, v.data_, v.size_ * sizeof(T), use, v.Pinned()));
             if(use == Use::Replace)
                 device->ForHostReplace(v.state_);
             else
@@ -591,7 +569,7 @@ struct VectorAccess
         }
         (void)onDevice;
         (void)use;
-        return Span<T>(v.data_, v.size_);
+        return v.data_;
     }
 };
 } // namespace detail

@@ -2,7 +2,7 @@
   \brief VOLT's configuration in the symbols of what depends on it. The loops (Stage.hpp, HostParallelFor.hpp) and the
   atomics are in an inline namespace named after the backends the translation unit is compiled with, so files
   compiled with different settings never share (and silently replace) each other's loops at link time; the names in
-  code stay VOLT::... Everything else (VOLT::vector, Span, Event, the configuration) has one layout and one meaning
+  code stay VOLT::... Everything else (VOLT::vector, the configuration) has one layout and one meaning
   in every file, so a host-only file compiled without Kokkos can pass a VOLT::vector to a file that runs it on the
   device.
 

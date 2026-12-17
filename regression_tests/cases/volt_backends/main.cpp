@@ -13,8 +13,7 @@ struct Results
 {
     std::vector<double> field;
     double sum = 0;
-    VOLT::ValueLocation<double> smallest{};
-    double largest = 0;
+    VOLT::ValueLocation<double> largest{};
     std::vector<long> offsets;
     long total = 0;
     std::vector<double> nested;
@@ -34,9 +33,9 @@ public:
     void Apply(VOLT::vector<double> &values) const
     {
         VOLT::Stage stage("test");
-        auto v = stage.Write(values);
+        double *v = stage.Write(values);
         const double factor = this->factor_;
-        stage.For(v.size(), VOLT_LAMBDA(std::size_t i) { v[i] *= factor; });
+        stage.For(values.size(), VOLT_LAMBDA(std::size_t i) { v[i] *= factor; });
     }
 
 private:
@@ -57,8 +56,7 @@ Results Run()
     VOLT::Stage stage("test");
     auto read = stage.Read(field);
     results.sum = stage.Sum<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
-    results.smallest = stage.MinLoc<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
-    results.largest = stage.Max<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
+    results.largest = stage.MaxLoc<double>(n, VOLT_LAMBDA(std::size_t i) { return read[i]; });
     VOLT::vector<long> counts(n, VOLT::uninitialized);
     auto c = stage.Write(counts);
     stage.For(n, VOLT_LAMBDA(std::size_t i) { c[i] = static_cast<long>(i % 7); });
@@ -104,9 +102,8 @@ int main()
         const std::string name = "openmp_" + std::to_string(threads) + "_threads_";
         report.Check(name + "field", Same(openmp.field, serial.field, 0));
         report.Check(name + "sum_bitwise", std::memcmp(&openmp.sum, &serial.sum, sizeof(double)) == 0);
-        report.Check(name + "minloc", openmp.smallest.value == serial.smallest.value and
-                                          openmp.smallest.index == serial.smallest.index);
-        report.Check(name + "max", openmp.largest == serial.largest);
+        report.Check(name + "maxloc", openmp.largest.value == serial.largest.value and
+                                          openmp.largest.index == serial.largest.index);
         report.Check(name + "scan", openmp.offsets == serial.offsets and openmp.total == serial.total);
         report.Check(name + "nested", Same(openmp.nested, serial.nested, 0));
     }
@@ -117,7 +114,7 @@ int main()
         const Results device = Run();
         report.Check("device_field", Same(device.field, serial.field, 1e-14));
         report.Check("device_sum", std::fabs(device.sum - serial.sum) <= 1e-9 * std::fabs(serial.sum));
-        report.Check("device_minloc", device.smallest.index == serial.smallest.index);
+        report.Check("device_maxloc", device.largest.index == serial.largest.index);
         report.Check("device_scan", device.offsets == serial.offsets and device.total == serial.total);
         report.Check("device_nested", Same(device.nested, serial.nested, 1e-14));
     }
